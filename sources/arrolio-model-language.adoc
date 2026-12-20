@@ -1,0 +1,445 @@
+= Arrolio — Model Language
+:edition: 1.0
+:doctype: standard
+:docnumber: RS 1000
+:published-date: 2026-12-20
+:status: published
+:security: unrestricted
+:committee: Arrolio
+:committee-type: technical
+:imagesdir: images
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:fullname: Arrolio Team
+:surname: Team
+:givenname: Arrolio
+:affiliation: Arrolio
+:local-cache-only:
+:data-uri-image:
+:publisher: Ribose Inc.
+
+== Introduction
+
+Arrolio is a model-centric paged-media system for 2027: typed models — Content, LayoutSpec, the Paged Stream Model (PSM) and the Page Presentation Stream (PPS) — an engine, renderers, and a Rust core crate (`arrolio`) with a C ABI and Ruby, Python and WebAssembly/TypeScript bindings. The model, not the file format or the renderer, is the contract.
+
+Each model has two lossless projections: JSON for interchange and conformance corpora, and the Arrolio Model Language — its human-readable, diffable, deterministic textual form. Field names match the JSON contract, and geometry uses constructors such as `rect(x, y, width, height)`.
+
+The language is one sealed, checksummed PARG grammar artifact consumed identically by every runtime through Parsanol, with no hand-written lexers or parsers. Printing is byte-deterministic, `parse(print(model)) == model`, and failures are typed `ModelError::Language` values with line and column.
+
+== Scope
+
+This document defines the shared Arrolio Model Language: the human-readable, lossless textual projection shared by the Arrolio models — the `layoutspec` (RS 1001), `psm` (RS 1002) and `pps` (RS 1003) dialects, and the `content` dialect (RS 1004) where applicable.
+
+It specifies the shared lexical syntax, the grammar, value constructors and JSON projection, the document envelope, canonical printing, error handling, artifact packaging, security and conformance tests. It does not define model semantics (RS 1001 to RS 1004) or the JSON schemas.
+
+== Normative references
+
+* RS 1001, Arrolio — LayoutSpec Language
+* RS 1002, Arrolio — PSM Language
+* RS 1003, Arrolio — PPS Language
+* RS 1004, Arrolio — Content Language
+* PARG — Parsanol grammar language, edition 2, Parsanol project
+
+== Terms and definitions
+
+=== document
+
+textual unit `dialect "version" { fields }` projecting one model
+
+=== dialect
+
+named vocabulary of the shared syntax
+
+=== value
+
+string, number, boolean, null, word, list, map, call or form
+
+=== word
+
+bare identifier value projecting to a JSON string
+
+=== form
+
+tagged model variant `name { fields }`; the name is the tag
+
+=== call
+
+value constructor `name(args)` with fixed arity and JSON shape
+
+=== canonical projection
+
+the unique bytes the canonical printer produces for a model
+
+=== sealed artifact
+
+compiled, checksummed PARG grammar JSON verified at load and executed by Parsanol
+
+=== sealed grammar
+
+the PARG source and its baked artifact, the single syntax authority
+
+== Conformance classes
+
+An implementation shall declare one or more of the following classes.
+
+=== Generator (printer)
+
+A generator-conforming implementation shall emit a typed model's canonical projection: byte-deterministic, lossless, in the model's declared field order, rejecting unprojectable values such as non-finite numbers.
+
+=== Parser (validator)
+
+A parser-conforming implementation shall parse through the sealed grammar artifact, reject invalid input with a typed language error carrying line and column, enforce the dialect match, reject unknown fields and constructs in closed shapes, preserve open-shape extras, and project values to the JSON model.
+
+=== Tooling
+
+A tooling-conforming implementation shall select the dialect from the leading dialect word, format documents canonically, and operate the grammar test and compile workflow with the same sealed artifact and no hand-written parser. The reference facade exposes `detect_dialect`, `format_model_language` and `validate_json`; the `arrolio fmt <file>` command prints a document's canonical model-language text.
+
+== Shared lexical syntax
+
+A document shall be UTF-8 text; structural tokens are ASCII. Whitespace and comments are insignificant and legal around every token.
+
+=== Whitespace and comments
+
+Whitespace is space (U+0020), tab (U+0009), line feed (U+000A) or carriage return (U+000D). A comment begins with `#` or `//` and runs to the end of the line. Comments may appear wherever whitespace is legal; a comment marker inside a quoted string is ordinary content.
+
+=== Identifiers and words
+
+An identifier is a letter (`A-Z`, `a-z`) or underscore followed by letters, digits, underscores, periods or hyphens. `true`, `false` and `null` are reserved keywords: they match only when not followed by an identifier character. A string spelling one of these literals shall be quoted.
+
+=== Strings
+
+Strings are double-quoted and use JSON escapes: `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX`. A high surrogate (`\uD800`–`\uDBFF`) shall be followed by a low surrogate (`\uDC00`–`\uDFFF`); unpaired or invalid surrogates, unknown or incomplete escapes, invalid hex digits, unterminated strings and raw control characters (U+0000 to U+001F) are errors.
+
+=== Numbers, booleans and null
+
+A number is an optional minus, one or more digits, an optional fraction and an optional exponent, with no leading plus and no leading or trailing decimal point. A fractional number decodes to a finite 64-bit float; an integer decodes to a signed or unsigned 64-bit integer and errors if it overflows both. `true` and `false` are booleans and `null` is null.
+
+=== Token summary
+
+|===
+| Token | Grammar
+
+| whitespace | `%x20 / %x09 / %x0A / %x0D`
+| comment | `( "#" / "//" ) *(%x20-10FFFF) [ %x0A ]`
+| identifier | `ident_start *ident_char`
+| string, number | see above
+| boolean, null | `true`, `false`, `null`
+|===
+
+== Grammar
+
+The syntax is defined authoritatively by the PARG grammar `arrolio-model.parg` (Parsanol edition 2) through its sealed artifact; this EBNF is its human-readable summary.
+
+=== EBNF
+
+[source,ebnf]
+----
+document  = dialect, string, "{", fields, "}" ;
+dialect   = "layoutspec" | "psm" | "pps" ;
+fields    = { (word | string), ":", value, [ "," ] } ;
+value     = string | number | "true" | "false" | "null" | word
+          | list | map | call | form ;
+list      = "[", [ value, { [ "," ], value }, [ "," ] ], "]" ;
+map       = "{", fields, "}" ;
+call      = word, "(", [ value, { [ "," ], value } ], ")" ;
+form      = word, "{", fields, "}" ;
+word      = ident ;
+ident     = ( letter | "_" ), { letter | digit | "_" | "." | "-" } ;
+string    = '"', { char | escape }, '"' ;
+number    = [ "-" ], digit, { digit }, [ ".", digit, { digit } ],
+            [ ("e" | "E"), [ "+" | "-" ], digit, { digit } ] ;
+----
+
+Commas between fields, list elements and call arguments are optional and a trailing comma is legal. The `content` dialect (RS 1004) uses the same envelope and value grammar; its field vocabulary is out of scope.
+
+=== PARG grammar rules
+
+The source declares `grammar ArrolioModel version "1.0.0" edition 2` and the single entry `entry main: document`; its rules mirror the EBNF and attach captures with `as`:
+
+* `document = ( sp dialect sp version sp fields_body sp ) as document`; `dialect = ( ident ) as dialect` captures the dialect word verbatim; `fields_body = ( brace_fields ) as fields`.
+* `brace_fields = "{" sp [ field *( sp [ "," ] sp field ) [ sp "," ] sp ] sp "}"`; `field = ( key sp ":" sp value ) as field`; `key = ( ident / string_token ) as key`.
+* `value = str_value / num_value / bool_value / null_value / list / map / call / form / word`; `bool_value` and `null_value` guard their literals with `!ident_char`.
+* `list` and `call` wrap elements and arguments (`item`, `arg`) with optional and trailing commas; `call` and `form` capture the name as `name`; `ident = ident_start *ident_char`.
+
+A single capture flattens to an object and repeated captures to an array; empty containers (`{}`, `[]`) decode to empty maps or lists. The runtime decoder turns the parse tree into the `Value`, `Form` and `Document` AST, and the canonical printer also lives in the runtime; the model layer rejects a mismatched dialect.
+
+=== Accept and reject suite
+
+The grammar embeds an accept/reject suite replayed by every conforming runtime. Accepted examples include an empty `psm` document, comments, optional and trailing commas, bare fieldless forms (`Z()`, `end_marked_content`), exponent numbers and escaped strings; rejected examples include an unterminated body, trailing content, a missing value and an unquoted version.
+
+== Value constructors and JSON projection
+
+=== Geometry constructors
+
+Every dialect shares these constructors: calls whose name selects a fixed JSON shape. Arguments shall be numbers.
+
+|===
+| Constructor | JSON projection
+
+| `rect(x, y, width, height)` | `{x, y, width, height}`
+| `point(x, y)` | `{x, y}`
+| `size(width, height)` | `{width, height}`
+| `grid(char_pitch, line_pitch, chars_per_line, lines_per_page)` | `{char_pitch, line_pitch, chars_per_line, lines_per_page}`
+| `range(start, end)` | `[start, end]`
+| `M(x, y)`, `L(x, y)` | `{op, points}`
+| `C(x1, y1, x2, y2, x3, y3)` | `{op, points}`
+| `Q(x1, y1, x2, y2)` | `{op, points}`
+| `Z()` | `{op: "Z"}`
+|===
+
+`rect`, `point`, `size` and `grid` require their stated arity; `range` is the only constructor projecting to a JSON array. `M`, `L`, `C` and `Q` take an even number of numeric arguments paired into points, and `Z` takes none. An unknown constructor, wrong arity or non-numeric argument raises a typed language error naming the constructor. The canonical projection spells size and character-grid objects as `size(...)` and `grid(...)`; other constructors are accepted wherever their JSON shapes fit.
+
+=== Lists, maps, calls and forms
+
+A list writes values in square brackets; a map writes `key: value` fields in braces, with an identifier or quoted-string key and duplicate keys rejected (`duplicate field`); a call writes `name(args)`; all three accept optional and trailing commas. A form writes `name { fields }` and names a tagged variant: in PSM `text_block { ... }` projects to an object with `"type": "text_block"`, and in PPS operation forms project to `{op: ...}` objects. A fieldless form may be written as its bare name.
+
+=== Bare words and quoted strings
+
+A word and a quoted string of the same text project to the same JSON string. The bare word is the canonical spelling for enum-like values (`ltr`, `justify`, `body`) and identifiers; free text and text spelling `true`, `false` or `null` is quoted. Identifier keys print bare unless one of those literals.
+
+== Document envelope
+
+A document is `dialect "version" { fields }`; the dialect keyword is `layoutspec`, `psm` or `pps`, and `content` per RS 1004.
+
+|===
+| Dialect | Schema id | Model | Reference
+
+| `layoutspec` | `arrolio.layoutspec` | LayoutSpec | RS 1001
+| `psm` | `arrolio.psm` | Paged Stream Model | RS 1002
+| `pps` | `arrolio.pps` | Page Presentation Stream | RS 1003
+| `content` | `arrolio.content` | Content | RS 1004
+|===
+
+The version is a quoted schema version string such as `"0.1.0"`; the text document does not carry `schema` or `schema_version`, which the parser derives from the dialect keyword and version. The current schema version is `0.1.0`; a schema version shall be a three-part numeric SemVer string, and envelope validation accepts same-major minor and patch differences while rejecting a different major.
+
+Dialect detection skips leading whitespace and comments and reads the next identifier; an unknown dialect word, an empty document, or a mismatched dialect entry is a language error. Top-level fields are a closed set per dialect (RS 1001 to RS 1004); a missing required field is a typed language error.
+
+== Canonical printing rules
+
+Printing is a total, deterministic function from a typed model to bytes: the same model shall always print the same bytes, independent of any input that parsed to it.
+
+=== Formatting
+
+The header is `dialect "version"`. An empty document prints `dialect "version" {}` plus a newline; otherwise fields follow as `{\n`, one per line at two-space indentation per level, with `}` at column zero and a trailing newline.
+
+A field prints as `key: value`. Primitives, and all-inline lists, maps and calls, print on one line: `[a, b]`, `{k: v, k2: v2}`, `name(a, b)`, and `[]` or `{}` when empty. Block lists, maps and forms print multi-line, a comma after every list item except the last. Forms are never inlined: `name {\n fields \n}`, and a fieldless form prints as its bare name.
+
+=== Canonical spelling
+
+Strings are quoted with JSON escapes; control characters below U+0020 use lowercase `\uXXXX`; non-ASCII characters are emitted as UTF-8. Numbers print in JSON number form; a non-finite number cannot be printed. Booleans print `true` or `false`, null `null`, words bare.
+
+Closed shapes print fields in the declared canonical field order of the model layer. LayoutSpec open-shape maps are sorted by key so printing is canonical regardless of insertion order; other maps preserve model order.
+
+=== Round-trip losslessness
+
+For every model, `parse(print(model)) == model`; printing a parsed document yields its canonical projection, and formatting is idempotent.
+
+== Error handling and diagnostics
+
+All language failures are typed `ModelError::Language { line, column, message }` values. Errors are distinct from model diagnostics: diagnostics (the PSM `diagnostics` list) are model data, while a language error aborts parsing and produces no model.
+
+A syntax failure from the PARG artifact reports the failing token's 1-based line and column; PARG errors without a wire location are reported at line 1, column 1. String and number decode errors carry the token's line and column; model-layer conversion errors use line 0, column 0. The message shall name the offending construct (`unknown field `x``, `unknown constructor `foo``, `missing required field `pages``).
+
+Unknown fields in closed shapes and unknown forms or constructors in closed contexts shall be errors; open shapes (`styles` values, `generated`, `targets` items, `publication`, arbitrary maps) shall preserve extra properties. Implementations shall not silently drop an unrecognized construct and shall report malformed input as a typed error rather than panicking.
+
+== Grammar artifact and packaging
+
+The grammar source is `crates/arrolio/grammars/arrolio-model.parg`; the sealed artifact is `crates/arrolio/grammars/artifacts/arrolio-model.json`, embedded with `include_str!` and loaded through `parsanol::PargArtifact` (Rust) or `Parsanol::PARG::Artifact` (Ruby). The artifact declares grammar `ArrolioModel`, entry `main` rooted at `document`, tree shape `parsanol-tree/v2` and version `1.0.0`. It is baked with the Parsanol CLI and never edited by hand.
+
+[source,text]
+----
+# 1. Test the grammar source against its embedded accept/reject suite
+parsanol parg test crates/arrolio/grammars/arrolio-model.parg
+
+# 2. Bake the sealed artifact the crate embeds (include_str!)
+parsanol parg compile crates/arrolio/grammars/arrolio-model.parg \
+  -o crates/arrolio/grammars/artifacts/arrolio-model.json
+----
+
+The artifact is checksummed: the runtime verifies the envelope at load and replays the embedded suite. Source and artifact shall stay in one commit; CI verifies the embedded suite and checksum, and a runtime test asserts the artifact's source equals the `.parg` source. After editing the grammar, re-bake the artifact.
+
+== Security and interoperability considerations
+
+The model language is declarative data: no executable code, expressions or semantic actions, and parsing shall not execute any part of a document. There is no external entity resolution — no includes, imports, entity references or network fetches — and strings are literal.
+
+Implementations should treat input as untrusted: bound input size, nesting depth and numeric magnitude; reject non-finite numbers, unpaired surrogates, control characters in strings and duplicate fields; and report over-limit input as a typed error rather than exhausting memory or stack.
+
+Canonical printing is independent of locale and map insertion order; the same artifact yields the same parse tree in every runtime; a runtime that fails the checksum shall refuse the artifact. The same grammar is consumed from the Rust, Ruby, Python and WebAssembly/TypeScript bindings, and a document projects to the JSON contract `validate_json` checks.
+
+== Examples
+
+=== LayoutSpec
+
+[source,text]
+----
+layoutspec "0.1.0" {
+  page_masters: {
+    body: {
+      size: A4
+      margins: {top: 72, right: 72, bottom: 72, left: 72}
+      bleed: 0
+      regions: {
+        body: {name: "body", side: body, extent: 451.28, alignment: justify}
+        footnote: {name: "footnote", side: body, extent: 100, alignment: left}
+      }
+      columns: {count: 2, gap: 18, rule: {width: 0.5, color: "#000000", style: "solid"}}
+      character_grid: grid(11.0, 18.0, 40, 30)
+    }
+  }
+  styles: {
+    body: {font: "Times-Roman", size: 11, leading: 14, align: justify}
+    heading: {font: "Times-Bold", size: 14, decoration: underline}
+  }
+  rules: [
+    {selector: "paragraph:first", style: {font: "Times-Roman", size: 11}}
+    {selector: "heading:nth(2), caption", style: {font: "Times-Bold", size: 14}}
+  ]
+  streams: [
+    {flow: body, target: ["body"]}
+    {flow: footnote, target: ["footnote"]}
+    {flow: "running:header", target: "body"}
+  ]
+  annotation_lanes: {
+    pron: {lane: over, size_ratio: 0.5, gap: 1, orientation: upright, collision: stack, allow_break: false}
+  }
+  generated: {
+    counters: [{name: "page", style: "decimal"}]
+    string_set: [{name: "section-title", selector: heading}]
+    targets: [{name: "page-ref", selector: heading, format: "decimal"}]
+    bookmarks: [{selector: heading, level: 1}]
+  }
+  layers: [{id: "layer-main", name: "Main", default: true}]
+  hierarchy: {levels: [{name: "part", toc: true}, {name: "chapter", numbering: "roman", toc: true}]}
+  publication: {
+    title: "Example Bulletin"
+    languages: ["en", "fr"]
+    content_types: ["article", {kind: "column", page_template: "column"}]
+    templates: {article: {page_master: "body"}}
+  }
+}
+----
+
+=== PSM
+
+[source,text]
+----
+psm "0.1.0" {
+  document: {id: "doc-minimal", title: "Minimal document", lang: "en", direction: ltr}
+  pages: [
+    page {
+      id: "page-1"
+      number: 1
+      page_master: "body"
+      media_box: rect(0.0, 0.0, 595.28, 841.89)
+      regions: [
+        region {
+          name: "body"
+          rect: rect(72.0, 72.0, 451.28, 697.89)
+          items: [
+            text_block {
+              id: "block-1"
+              role: "paragraph"
+              rect: rect(72.0, 72.0, 451.28, 14.0)
+              lines: [
+                line {
+                  id: "line-1"
+                  baseline: point(72.0, 84.0)
+                  size: size(100.0, 14.0)
+                  items: [
+                    text_run {
+                      id: "run-1"
+                      font: "Times-Roman"
+                      size: 11.0
+                      text: "Hello, World!"
+                      advances: [3.5, 3.5]
+                      direction: ltr
+                      orientation: upright
+                    }
+                  ]
+                  align: left
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  streams: [
+    stream {
+      id: "stream-body"
+      flow: body
+      fragments: [
+        fragment {
+          id: "frag-1"
+          page: 1
+          region: "body"
+          item_range: range(0, 1)
+          break: none
+        }
+      ]
+    }
+  ]
+  anchors: []
+  structure: structure {
+    id: "struct-root"
+    role: "Document"
+    namespace: SSN_2_0
+    children: []
+  }
+  annotations: []
+  diagnostics: []
+}
+----
+
+=== PPS
+
+[source,text]
+----
+pps "0.1.0" {
+  page: {number: 1, page_master: "body"}
+  ops: [
+    draw_shape {
+      shape: rect
+      rect: rect(72.0, 72.0, 451.28, 0.5)
+      style: {color: "#000000"}
+    }
+    begin_marked_content {tag: "P", mcid: 0, struct_id: "struct-p"}
+    glyph_text {
+      font: "F1"
+      text: "He"
+      advances: [7.3, 6.1]
+      direction: ltr
+      orientation: upright
+      baseline: point(72.0, 84.0)
+      size: 11.0
+    }
+    end_marked_content
+    begin_annotation {kind: link, id: "ann-link-1", rect: rect(72.0, 72.0, 40.0, 14.0), target: "https://example.org"}
+    end_annotation {id: "ann-link-1"}
+  ]
+  resources: {
+    fonts: {F1: {name: "Times-Roman", subset: true, embedded: true}}
+    images: {I1: {format: png, ref: "assets/fig1.png", width: 100, height: 50}}
+    colours: {black: "#000000"}
+    layers: {commentary: {name: "Commentary", default_visible: false}}
+  }
+}
+----
+
+== Conformance test requirements
+
+Every implementation shall replay the grammar's embedded accept/reject suite and fail conformance on any mismatch. It shall verify artifact identity: grammar `ArrolioModel`, entry `main`, source equal to the `.parg` source, and checksum verification at load.
+
+A parser-conforming implementation shall test that every accepted input parses; every rejected input fails with `ModelError::Language`; a syntax failure carries line and column of at least 1 and a non-empty message; a mismatched dialect fails; an empty body fails at the model layer as a missing required field; unknown constructs in closed shapes are rejected; and open shapes preserve extra properties.
+
+A generator-conforming implementation shall test that `parse(print(model)) == model`; printing a parsed document equals its canonical projection; formatting is idempotent; repeated printing is byte-identical; and canonical spellings are produced. Projection tests shall cover every constructor shape, word/string equivalence, duplicate-field and non-finite rejection, and escapes including surrogate pairs.
+
+[bibliography]
+== Bibliography
+
+* Arrolio — <https://www.arrolio.org>
+* Parsanol and the PARG grammar language, edition 2 — <https://github.com/parsanol/parsanol-rs>
+* RFC 8259, The JavaScript Object Notation (JSON) Data Interchange Format — <https://www.rfc-editor.org/rfc/rfc8259>
+* The Unicode Standard — <https://www.unicode.org/versions/latest/>
+* LutaML specifications — <https://www.lutaml.org>

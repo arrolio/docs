@@ -1,0 +1,651 @@
+= Arrolio — Paged Stream Model (PSM) Language
+:edition: 1.0
+:doctype: standard
+:docnumber: RS 1002
+:published-date: 2026-12-20
+:status: published
+:security: unrestricted
+:committee: Arrolio
+:committee-type: technical
+:imagesdir: images
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:fullname: Arrolio Team
+:surname: Team
+:givenname: Arrolio
+:affiliation: Arrolio
+:local-cache-only:
+:data-uri-image:
+:publisher: Ribose Inc.
+
+== Introduction
+
+Arrolio is a state-of-the-art, 2027 paged-media layout system. The Paged
+Stream Model (PSM) is its layout model: the intermediate representation
+between the layout engine and every renderer. The engine turns Content and a
+LayoutSpec into a PSM document; every renderer — PDF, SVG, HTML, PostScript,
+IDML — consumes the PSM alone. The renderer never makes a layout decision.
+
+PSM is paged and stream at once: the stream is the unbounded, ordered input
+to fragmentation; a page is its finite, two-dimensional output; a fragment is
+the join — the range of a stream that landed on a page, in a region, and
+where the flow broke.
+
+The PSM is fully positioned (every coordinate resolved, every glyph with its
+advance and offset), deterministic and serializable, and renderer-independent
+(what the page is, never how a format encodes it). Its structure tree and
+anchors are the source of tagged output (PDF/A-4, PDF/UA-2, WTPDF); vertical
+CJK writing and Han annotation lanes are first-class.
+
+This document specifies the PSM language, dialect `psm`, the human-readable
+projection of the model; the JSON projection is the canonical `layout.json`
+artifact. The two are lossless and equivalent.
+
+== Scope
+
+This document specifies the syntax, semantics and conformance requirements of
+the Paged Stream Model language, dialect `psm`: the envelope, shared syntax
+and geometry, document metadata, pages and regions, boxes, runs, character
+grids, run decorations, streams and fragments, anchors, the structure tree,
+placed annotations, diagnostics, canonical printing and conformance. It
+excludes the LayoutSpec language (RS 1001), the layout algorithm, the PPS
+language (RS 1003) and renderer encodings.
+
+[bibliography]
+== Normative references
+
+* Arrolio — Model Language, RS 1000
+* Arrolio — LayoutSpec Language, RS 1001
+* Arrolio — Page Presentation Stream (PPS) Language, RS 1003
+* ISO 32000-2 — PDF 2.0
+* ISO 19005-4 — PDF/A-4
+* ISO 14289-2 — PDF/UA-2
+* Well-Tagged PDF (WTPDF) 1.0
+* Unicode UAX #50 — vertical text layout
+* OpenType Specification — vertical metrics and substitution
+
+== Terms and definitions
+
+=== Paged Stream Model
+
+layout model of Arrolio; the IR between the layout engine and renderers
+
+=== stream
+
+unbounded, ordered flow of content; the input to fragmentation
+
+=== page
+
+finite, two-dimensional output of fragmentation
+
+=== region
+
+named rectangular area of a page holding ordered box items
+
+=== fragment
+
+record joining the stream axis to the page axis
+
+=== box
+
+laid-out, fully positioned layout object
+
+=== text block
+
+box holding an ordered list of lines
+
+=== line
+
+laid-out line: baseline, size and ordered runs
+
+=== run
+
+inline-level item inside a line
+
+=== anchor
+
+record joining a content range to a laid-out box
+
+=== structure node
+
+node of the semantic structure tree over boxes
+
+=== placed annotation
+
+annotation placement: annotation id, kind, lane, anchor, rect
+
+=== character grid
+
+字格/行格 grid of a page or text block
+
+=== run decoration
+
+line or mark relative to a run
+
+=== loss ledger
+
+the `diagnostics` list of a PSM document
+
+== Document envelope
+
+A PSM document is a model-language document in the `psm` dialect: the dialect
+word `psm`, a quoted schema version string, and a brace-delimited body.
+
+[source,text]
+----
+psm "0.1.0" {
+  document: {id: "doc-1", title: "Example", lang: "en", direction: ltr}
+  pages: []
+  streams: []
+  anchors: []
+  structure: structure {id: "struct-root", role: "Document", namespace: SSN_2_0, children: []}
+  annotations: []
+  diagnostics: []
+}
+----
+
+The version string is the schema version (currently `0.1.0`). The dialect
+word `psm` stands for the schema id `arrolio.psm`; the body repeats neither.
+The JSON envelope is explicit: `schema: "arrolio.psm"`,
+`schema_version: "0.1.0"`.
+
+The body SHALL carry exactly these seven top-level fields: `document`,
+`pages`, `streams`, `anchors`, `structure`, `annotations`, `diagnostics`.
+
+Model shapes are closed: an unknown field, unknown form or unknown
+constructor SHALL be reported as a typed language error naming the construct.
+`style` is the one open shape: an open property bag whose extras are
+preserved.
+
+The canonical JSON artifact is `layout.json`: sorted-key pretty JSON,
+newline-terminated; the same input SHALL produce byte-identical bytes.
+The envelope is validated against schema `arrolio.psm` and a same-major
+`schema_version`; a different major version SHALL be rejected.
+
+== Shared syntax
+
+The PSM language shares its lexical syntax and value constructors with the
+other Arrolio model languages (RS 1000). A PARG grammar (Parsanol edition 2)
+is the syntax authority.
+
+[source,ebnf]
+----
+document  = dialect, string, "{", fields, "}" ;
+dialect   = "layoutspec" | "psm" | "pps" ;
+fields    = { (word | string), ":", value, [ "," ] } ;
+value     = string | number | "true" | "false" | "null" | word
+          | list | map | call | form ;
+form      = word, "{", fields, "}" ;
+ident     = ( letter | "_" ), { letter | digit | "_" | "." | "-" } ;
+----
+
+Lists, maps and calls are as in RS 1000. `#` and `//` start
+comments; whitespace is insignificant. Strings are double-quoted with JSON
+escapes (`\"`, `\\`, `\n`, `\t`, `\uXXXX`). Bare words and quoted strings both
+project to JSON strings; bare words are the canonical spelling for enum-like
+values (`ltr`, `page`); otherwise quote (`"running:header"`). A comma after a
+value is optional.
+
+Geometry uses constructor calls shared by all dialects:
+
+[cols="1,2",options="header"]
+|===
+| Constructor | JSON value
+| `rect(x, y, width, height)` | `{x, y, width, height}`
+| `point(x, y)` | `{x, y}`
+| `size(width, height)` | `{width, height}`
+| `grid(char_pitch, line_pitch, chars_per_line, lines_per_page)` | `{char_pitch, line_pitch, chars_per_line, lines_per_page}`
+| `range(start, end)` | `[start, end]`
+| `M(x, y)`, `L(x, y)`, `C(x1, y1, x2, y2, x3, y3)`, `Q(x1, y1, x2, y2)`, `Z()` | path command `{op, points}`
+|===
+
+Tagged variants are forms named after their type tag: `text_block { ... }`
+projects to JSON with `"type": "text_block"`. Plain records use fixed form
+names (`page`, `region`, `stream`, `fragment`, `anchor`, `structure`,
+`box_ref`, `annotation`, `diagnostic`, `row`, `cell`). Field names match the
+JSON contract exactly.
+
+== Coordinates and geometry
+
+* Units are points (1/72 inch); the origin is the top-left corner of the
+  media box; x increases right, y increases downward.
+* Every coordinate is resolved. PSM has no unresolved length type: all
+  geometry is a finite floating-point number. A non-finite coordinate,
+  advance or offset SHALL be reported as `ARO-PSM-001`.
+
+A renderer never resolves a length and never measures text; it converts page
+space to its own. A `rect` is `(x, y, width, height)`; a `point` is
+`(x, y)`; a `size` is `(width, height)`; a `range` is a half-open
+`[start, end]` (zero-based, end exclusive). Path commands carry absolute
+page-space points.
+
+== Document metadata
+
+`document` has optional `id` (a stable identifier), required `title` and
+`lang`, and `direction` (`ltr` or `rtl`), the base writing direction. A text
+run's `direction` may also be `ttb` for vertical writing.
+
+== Pages and regions
+
+`pages` is a list of `page` forms. `number` is what fragments and anchors
+reference.
+
+[cols="1,1,3",options="header"]
+|===
+| Field | Required | Description
+| `id` | no | page identifier
+| `number` | yes | page number
+| `page_master` | yes | LayoutSpec page master name
+| `media_box` | yes | media box
+| `crop_box` | no | crop box
+| `bleed_box` | no | bleed box
+| `rotation` | no | clockwise degrees
+| `regions` | yes | ordered `region` list
+| `character_grid` | no | `grid(...)`
+|===
+
+A `region` has `name` (`body`, `before`, `after`, `start`, `end`,
+`footnote`, …), `rect` (its resolved page-space rectangle) and `items`
+(ordered box items). Region names are logical: the engine resolves the
+writing mode to the `rect`. `regions` is in page-master order. Fragments name
+regions by `name`; every box belongs to exactly one region.
+
+== Boxes
+
+A region's `items` are box items: the forms `text_block`, `line`,
+`text_run`, `inline_box`, `path_run`, `image_run`, `image`, `path`, `table`
+and `group`. A `role` names an open construct-registry entry.
+
+[cols="1,3",options="header"]
+|===
+| Form | Required fields
+| `text_block` | `id`, `rect`, `lines`
+| `line` | `id`, `baseline`, `size`, `items`
+| `text_run` | `id`, `font`, `size`, `direction`, `orientation`
+| `inline_box` | `id`, `rect`
+| `path_run` | `id`, `path`
+| `image_run` | `id`, `rect`, `image`
+| `image` | `id`, `rect`, `image`
+| `path` | `id`, `path`
+| `table` | `id`, `rect`, `rows`
+| `group` | `id`, `rect`, `children`
+|===
+
+A `text_block` has `id`, optional `role`, `rect`, `lines`, optional `style`,
+`character_grid` and `layer`. `layer` names an optional-content layer; PPS
+lowering (RS 1003) wraps the block's operations in a matching layer span (a
+PDF optional content group).
+
+A `line` has `id`, `baseline` (the baseline origin point), `size` (the line
+box size), `items` (the run union: `text_run`, `inline_box`, `path_run`,
+`image_run`) and optional `align` (`left`, `right`, `center`, `justify`,
+`start`, `end`, `top`, `bottom`).
+
+A `text_run` has `id`, `font`, `size`, `text` (Unicode) and/or `glyphs`
+(shaped glyph ids), `advances` (per-glyph advance widths in points) and
+`offsets` (per-glyph point offsets), `direction` (`ltr`, `rtl`, `ttb`),
+`orientation` (`upright`, `rotated`), optional `style` and optional
+`decorations`. It records the shaped, positioned result; the renderer never
+measures text.
+
+An `inline_box` has `id`, `rect`, optional `children` (box items) and
+`style`; a `path_run` has `id`, optional `rect`, `path` and `style`; an
+`image_run` has `id`, `rect` and `image`. An image reference is `{resource,
+alt?, width?, height?}`. `path`, `image`, `table` and `group` add optional
+`role` and `style` to `id`, `rect` and their content field; a `row` has `id`
+and `cells`; a `cell` has `id`, `rect`, optional `items`, `colspan`,
+`rowspan`.
+
+== Streams and fragments
+
+`streams` is a list of `stream` forms. A `stream` has `id`, `flow`, optional
+`source` (a content reference: a string id or `{node?, offset_range?}`) and
+ordered `fragments`. `flow` is `body`, `footnote`, `float`, `annotation`
+(annotation bodies flow like footnotes) or `running:<name>` (e.g.
+`"running:header"`).
+
+[cols="1,1,3",options="header"]
+|===
+| Field | Required | Description
+| `id` | no | fragment identifier
+| `page` | yes | page `number`
+| `region` | yes | region `name`
+| `item_range` | yes | half-open range into the region's `items`
+| `break` | yes | `page`, `column`, `region` or `none`
+| `continuation` | no | `true` when resuming a split flowable
+|===
+
+A fragment's `break` records how it ends: `page`, `column` or `region` when
+the next fragment of the same stream starts in a new page, column or region;
+`none` when it is the last in its stream or the next continues in the same
+region. `break` is the outcome, not the request: the LayoutSpec (RS 1001)
+carries the break and keep constraints. `continuation` is `true` when the
+fragment resumes a flowable split across a page boundary, and absent when it
+starts fresh content.
+
+Every fragment SHALL map to an existing region: its `page` and `region` name
+a `Region` of that page. The ranges of a stream's fragments are contiguous
+per stream: they partition the stream's content in order, with no gap and no
+overlap.
+
+== Anchors
+
+`anchors` is a list of `anchor` forms. An `anchor` has optional `id`, a
+`source` map `{node, offset_range}`, `page`, `box`, optional `glyph_range`,
+and `kind` (`link`, `ref`, `annotation`, `structure`).
+
+Offsets are zero-based over marker-stripped text: annotation markers (such as
+`{N}`) are removed before offsets are counted. The anchor's `box` is a box id
+only — anchors carry no geometry. An anchor whose `box` names no existing box
+id is reported as `ARO-PSM-002`. Anchors connect content to links,
+cross-references, annotation placement, and the tagged structure.
+
+== Structure tree
+
+The top-level `structure` field is a single `structure` form: the root
+structure node. Its fields are `id`, `role`, `namespace`, `children`,
+optional `alt`, optional `actual_text` and optional `lang`.
+
+* `role` is a role in the node's namespace, such as the PDF 2.0 standard
+  roles `Document`, `P`, `H1`, `L`, `LI`, `Table`, `Figure`, `Caption`,
+  `Formula`, `FENote`.
+* `namespace` is `SSN_2_0` (PDF 2.0 standard structure namespace), `SSN_1_7`
+  (PDF 1.7) or `MATHML`.
+* `children` are `structure` nodes and `box_ref { box: "…" }` items: a box
+  reference by id only. The structure tree holds no geometry; a `box_ref` to
+  a missing box id is reported as `ARO-PSM-002`.
+* `alt`, `actual_text` and `lang` carry the accessibility data PDF/UA-2 and
+  WTPDF require.
+
+The children order is the reading order presented to assistive technology.
+
+== Placed annotations
+
+`annotations` is a list of `annotation` forms: resolved placements of Content
+annotations. Han-style annotations are layouts, not CSS decorations: the
+geometry is a lane around an anchor's base span.
+[cols="1,1,3",options="header"]
+|===
+| Field | Required | Description
+| `annotation` | yes | annotation identifier from the Content model
+| `kind` | yes | annotation kind from the open registry
+| `layer` | no | visibility layer
+| `anchor` | yes | anchor tying the annotation to its base range
+| `base_range` | no | range over the anchor's base text
+| `lane` | yes | `over`, `under`, `inline_after`, `margin`, `marks`, `interlinear`, `marker`, `side-line` or `annotation`
+| `rect` | yes | resolved placement rectangle
+| `orientation` | no | `upright` or `rotated`
+| `continuation` | no | `true` when continuing across a page break
+|===
+
+`kind` comes from the open annotation-kind registry (CHAM kinds):
+`pron`, `pinyin`, `bpmf`, `jyutping`, `fanqie`, `zhiyin`, `tone`, `meaning`,
+`person`, `place`, `event`, `date`, `allusion`, `commentary`, `translation`,
+`collation`, `variant`, `skqs-variant`, `see-also`, `speaker`. Lanes: ruby
+and pinyin `over`, 雙行小注 `inline_after`, 眉批 `margin`, marks `marks`, 校勘
+`interlinear`, `{N}` markers `marker`. Lane geometry is a LayoutSpec
+`LaneSpec` (RS 1001); the PSM carries the resolved `rect`. A placed
+annotation whose anchor, page or rect cannot be resolved is reported as
+`ARO-PSM-004`.
+
+== Character grids, vertical writing, and run decorations
+
+A character grid (字格/行格) is `grid(char_pitch, line_pitch, chars_per_line,
+lines_per_page)`: character cell width and line height in points, and cell
+and line counts. It is optional on a `page` and a `text_block`; a full grid
+line is `char_pitch * chars_per_line` wide and a full grid page
+`line_pitch * lines_per_page` tall.
+
+Vertical writing is a writing mode of the layout model: the LayoutSpec
+carries the mode, the PSM the resolved result. A vertical run has
+`direction: ttb`, `orientation: upright` for an upright glyph and `rotated`
+for a rotated glyph. Text orientation follows UAX #50; vertical metrics use
+`vmtx`, `vhea` and `VORG`.
+
+A `text_run` may carry a `decorations` list. Each decoration has `kind`
+(`underline`, `overline`, `side-line`, `emphasis-dot`, `wavy`), optional
+`side` (`left`, `right`, `top`, `bottom`, `under`, `over`, `start`, `end`)
+and optional `style`. Side lines carry 專名號 and 書名號 (straight or wavy);
+emphasis dots carry 著重號. Values are quoted JSON strings, e.g.
+`decorations: [{kind: "emphasis-dot", side: "right"}]`. Lanes resolve per
+writing mode.
+
+== Diagnostics as the loss ledger
+
+`diagnostics` is a list of `diagnostic` forms: the loss ledger of the
+document. Every construct a stage could not express is recorded here, never
+silently dropped. A `diagnostic` has `code`, `severity`, `message` and
+optional `source`; `severity` is `error`, `warning` or `info`, and `code` is
+a stable registry code matching `^ARO-[A-Z]+-[0-9]{3}$`. `source` is a text
+string or a structured object `{stage?, node?, path?, page?, ...}` with
+`stage` one of `content`, `layoutspec`, `engine`, `psm`, `pps`, `renderer`,
+`frontend-fo`, `frontend-css`, `frontend-idml`.
+
+[cols="1,1,3",options="header"]
+|===
+| Code | Severity | Meaning
+| `ARO-PSM-001` | error | non-finite geometry (coordinate, advance or offset)
+| `ARO-PSM-002` | error | anchor or `box_ref` names a missing box id
+| `ARO-PSM-003` | error | unsupported placed box kind
+| `ARO-PSM-004` | error | placed annotation anchor, page or rect unresolved
+|===
+
+The engine stage emits `ARO-ENGINE-001` to `ARO-ENGINE-004`. Validation
+checks every anchor and structure reference against the box ids in page
+regions and finite geometry on every laid-out box; each violation becomes a
+typed diagnostic; a valid document yields an empty list. Codes are
+append-only.
+
+== Canonical printing and invariants
+
+Printing a PSM model is canonical: canonical field order, two-space
+indentation, one field per line, multi-line lists one item per line, inline
+values on one line; enum-like values are bare words when identifiers and
+quoted otherwise. The projection is lossless — `parse(print(model)) == model`
+— and deterministic.
+
+The PSM holds five invariants:
+
+. Fully positioned: no measurement at render time.
+. Deterministic and serializable.
+. Every box belongs to exactly one region; every region to one page.
+. Every stream fragment maps to a region; ranges are contiguous per stream.
+. Structure and anchors reference boxes by id only.
+
+Ids are stable and deterministic: no timestamps or other volatile data. The
+canonical `layout.json` is sorted-key pretty JSON with one trailing newline,
+so repeated serializations are byte-identical.
+
+== Conformance requirements
+
+Conformance classes: document (PSM-001 to PSM-006), processor (PSM-007 to
+PSM-009), renderer (PSM-010).
+
+[cols="1,4",options="header"]
+|===
+| Requirement | Statement
+| PSM-001 | A document SHALL begin with `psm`, a quoted schema version, and the seven top-level fields.
+| PSM-002 | Every coordinate, advance and offset SHALL be finite and resolved.
+| PSM-003 | Every anchor `box` and structure `box_ref` SHALL name an existing box id.
+| PSM-004 | Every fragment SHALL name an existing page and region; ranges SHALL be contiguous per stream.
+| PSM-005 | Every box SHALL belong to exactly one region and every region to one page.
+| PSM-006 | Structure and anchors SHALL reference boxes by id only.
+| PSM-007 | A processor SHALL round-trip losslessly (`parse(print(model)) == model`) and print deterministically.
+| PSM-008 | A serializer SHALL emit sorted-key pretty `layout.json`, newline-terminated and byte-identical across runs.
+| PSM-009 | A processor SHALL report unknown constructs as typed errors and emit a typed diagnostic for every violation; no silent drop.
+| PSM-010 | A renderer SHALL NOT make a layout decision.
+|===
+
+== Worked examples
+
+A complete two-page PSM document with text runs, a path, two fragments, an
+anchor, a structure node and a diagnostic; optional commas are omitted.
+
+[source,text]
+----
+psm "0.1.0" {
+  document: {id: "doc-worked", title: "Worked example", lang: "en", direction: ltr}
+  pages: [
+    page {
+      number: 1
+      page_master: "body"
+      media_box: rect(0.0, 0.0, 595.28, 841.89)
+      regions: [
+        region {
+          name: "body"
+          rect: rect(72.0, 72.0, 451.28, 697.89)
+          items: [
+            text_block {
+              id: "block-1"
+              rect: rect(72.0, 72.0, 451.28, 14.0)
+              lines: [
+                line {
+                  id: "line-1"
+                  baseline: point(72.0, 84.0)
+                  size: size(451.28, 14.0)
+                  items: [
+                    text_run {
+                      id: "run-1"
+                      font: "Times-Roman"
+                      size: 11.0
+                      text: "Hello, "
+                      direction: ltr
+                      orientation: upright
+                    }
+                    text_run {
+                      id: "run-2"
+                      font: "Times-Bold"
+                      size: 11.0
+                      text: "world"
+                      direction: ltr
+                      orientation: upright
+                      decorations: [{kind: "underline"}]
+                    }
+                  ]
+                }
+              ]
+            }
+            path {
+              id: "rule-1"
+              rect: rect(72.0, 110.0, 451.28, 0.5)
+              path: [M(72.0, 110.0), L(523.28, 110.0)]
+            }
+          ]
+        }
+      ]
+    }
+    page {
+      number: 2
+      page_master: "body"
+      media_box: rect(0.0, 0.0, 595.28, 841.89)
+      regions: [
+        region {
+          name: "body"
+          rect: rect(72.0, 72.0, 451.28, 697.89)
+          items: [
+            line {
+              id: "line-2"
+              baseline: point(72.0, 84.0)
+              size: size(451.28, 14.0)
+              items: [
+                text_run {
+                  id: "run-3"
+                  font: "Times-Roman"
+                  size: 11.0
+                  text: "Page two."
+                  direction: ltr
+                  orientation: upright
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  streams: [
+    stream {
+      id: "stream-body"
+      flow: body
+      fragments: [
+        fragment {
+          id: "frag-1"
+          page: 1
+          region: "body"
+          item_range: range(0, 2)
+          break: page
+        }
+        fragment {
+          id: "frag-2"
+          page: 2
+          region: "body"
+          item_range: range(0, 1)
+          break: none
+          continuation: true
+        }
+      ]
+    }
+  ]
+  anchors: [
+    anchor {
+      id: "anchor-1"
+      source: {node: "content-1", offset_range: range(0, 12)}
+      page: 1
+      box: "run-1"
+      glyph_range: range(0, 12)
+      kind: link
+    }
+  ]
+  structure: structure {
+    id: "struct-root"
+    role: "Document"
+    namespace: SSN_2_0
+    children: [
+      structure {
+        id: "struct-p-1"
+        role: "P"
+        namespace: SSN_2_0
+        children: [box_ref { box: "block-1" }]
+      }
+    ]
+  }
+  annotations: []
+  diagnostics: [
+    diagnostic {
+      code: ARO-ENGINE-003
+      severity: warning
+      message: "keep constraint relaxed on block-1"
+      source: {stage: "engine", page: 1, node: "block-1"}
+    }
+  ]
+}
+----
+
+In the example, `frag-1` covers indices 0 to 2 of page 1's body `items` and
+ends with `break: page`; `frag-2` covers page 2's line with
+`continuation: true`. The anchor joins offsets 0 to 12 of content node
+`content-1` to `run-1`; the structure tree references `block-1` by id only;
+the diagnostic is in the loss ledger.
+
+== Security and interoperability considerations
+
+The PSM is pure data — boxes, text, paths, references — with no executable
+content. A processor treats an untrusted document as untrusted input:
+resource references (fonts, images, layer ids) SHALL resolve only within the
+supplied resource set (no network fetch); non-finite numbers SHALL be
+rejected (`ARO-PSM-001`); implementations SHOULD bound pages, items and
+ranges before allocating; diagnostic `source` values SHOULD be sanitized
+before publication.
+
+For interoperability the JSON projection is canonical and versioned by the
+same-major schema policy. Unknown properties are tolerated only in the open
+`style` bag; all other PSM shapes are closed. Open registries — annotation
+kinds, roles, diagnostic codes — are data.
+
+[bibliography]
+== Bibliography
+
+* Arrolio design note 03 — Paged Stream Model
+* Arrolio design note 09 — Han annotation lanes
+* Arrolio design note 10 — Vertical writing
+* Arrolio schemas: `psm.schema.json`, `annotation-kinds.json`, `diagnostic-codes.json`

@@ -1,0 +1,943 @@
+= Arrolio — LayoutSpec Language
+:edition: 1.0
+:doctype: standard
+:docnumber: RS 1001
+:published-date: 2026-12-20
+:status: published
+:security: unrestricted
+:committee: Arrolio
+:committee-type: technical
+:imagesdir: images
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:fullname: Arrolio Team
+:surname: Team
+:givenname: Arrolio
+:affiliation: Arrolio
+:local-cache-only:
+:data-uri-image:
+:publisher: Ribose Inc.
+
+== Introduction
+
+LayoutSpec is the layout language of the Arrolio paged-media system: a
+declarative, typed, serializable description of how a Content document becomes
+pages. It is data, not code. A LayoutSpec document names page masters,
+typographic styles, content-role rules, streams, annotation lanes, generated
+constructs, layers, a hierarchy schema and a publication specification; a
+conforming layout engine consumes nothing else.
+
+Arrolio is the 2027 paged-media stack: one model set (Content, LayoutSpec, the
+Paged Stream Model and the Page Presentation Stream), one Rust core crate
+(`arrolio`) exposed through a C ABI and Ruby, Python and
+WebAssembly/TypeScript bindings, and front ends for XSL-FO 1.1, CSS Paged
+Media and IDML. LayoutSpec is the pivot of that design:
+
+* *Declarative* — a document describes geometry, styles and rules, never
+  algorithms; line breaking, pagination and composition belong to the engine.
+* *Typed* — every field and value has a defined type; closed shapes reject
+  unknown fields with a typed diagnostic, open shapes preserve them.
+* *Deterministic* — canonical printing produces the same text for the same
+  model, and `parse(print(model)) == model`.
+* *Model-centric* — LayoutSpec is the only input the layout engine consumes.
+  The front ends compile into LayoutSpec; the engine never reads a foreign
+  syntax.
+* *Open vocabulary* — a new construct is a schema entry, a compiler rule per
+  front end and one layout handler; new annotation kinds and content roles are
+  data, not engine edits.
+* *Flavor-agnostic* — neither the model nor this language carries Metanorma,
+  OIML, ISO or other flavor data; flavors live outside the core as
+  configuration.
+* *Multi-runtime* — one model and one canonical text, identical in every
+  binding.
+
+LayoutSpec is one of the Arrolio model languages. JSON is one projection of the
+models; the model languages are the human-readable projections: `layoutspec`
+(the "loom" dialect defined here), `psm` for the Paged Stream Model (RS 1002)
+and `pps` for the Page Presentation Stream (RS 1003). All are lossless,
+canonical and deterministic.
+
+== Scope
+
+This document specifies the LayoutSpec language: the textual dialect
+`layoutspec` (historically the "loom" dialect), its document envelope, its
+top-level fields and value types, the shared value constructors it uses, its
+selector grammar, page masters, regions, columns, character grids, bleed and
+classical page furniture, streams and flow mapping, annotation lanes,
+generated constructs, layers, the hierarchy schema, the publication
+specification, canonical printing, closed and open shapes, validation and
+conformance.
+
+This document does not define the layout algorithm (line breaking, pagination,
+composition), which belongs to the Arrolio engine; placed glyph geometry,
+which is the Paged Stream Model (RS 1002, Arrolio — PSM Language); drawing
+operations and resources, which are the Page Presentation Stream (RS 1003,
+Arrolio — PPS Language); the shared syntax, which is defined by RS 1000
+(Arrolio — Model Language); or any flavor's content, styles or configuration
+data. The requirements apply equally to every runtime: the Rust core crate,
+the C ABI, and the Ruby, Python and WebAssembly/TypeScript bindings.
+
+[bibliography]
+== Normative references
+
+* RS 1000 (Arrolio — Model Language). Defines the shared document syntax, the
+  PARG grammar that is the syntax authority, the shared value constructors and
+  the lossless, canonical, deterministic printing rules shared by the
+  `layoutspec`, `psm` and `pps` dialects.
+* RS 1002 (Arrolio — PSM Language). Defines the Paged Stream Model language:
+  pages, regions, boxes, lines, runs, streams and fragments, anchors, the
+  structure tree, placed annotations and diagnostics.
+* RS 1003 (Arrolio — PPS Language). Defines the Page Presentation Stream
+  language: one page's ordered drawing operations and resources.
+
+== Terms and definitions
+
+For the purposes of this document, the following terms and definitions apply.
+
+=== LayoutSpec
+
+typed, declarative, serializable description of how Content becomes pages; the
+layout language of the Arrolio model set. LayoutSpec is data, not code, and is
+the only input the layout engine consumes.
+
+=== dialect
+
+leading keyword of a model-language document (`layoutspec`, `psm` or `pps`)
+that names the model the document projects into. This document defines the
+`layoutspec` dialect.
+
+=== page master
+
+named page geometry template: page size, margins, bleed, named regions,
+columns, an optional character grid and optional classical page furniture.
+
+=== region
+
+named rectangular area of a page master (`body`, `before`, `after`, `start`,
+`end`, `footnote`, `annotation`, `header`, `footer`) with a side, extent,
+margin and alignment. Streams target regions.
+
+=== style
+
+named set of typographic and decorative properties: font, size, leading,
+alignment, decoration, space, breaks, keep and writing-mode properties. The
+style vocabulary is open.
+
+=== rule
+
+association of a selector with a style; the style applies to the content the
+selector selects.
+
+=== selector
+
+quoted string of the form `name (":" page-pseudo)* ("," name ...)*` naming a
+content role or node type, optionally qualified by the page pseudo-classes
+`first`, `left`, `right` or `nth(n)`. Comma-separated items are alternatives.
+
+=== stream
+
+named content flow (`body`, `footnote`, `float`, `annotation` or
+`running:<name>`) and the region or ordered region chain that receives it.
+
+=== annotation lane
+
+placement track around an anchor's base span (`over`, `under`, `inline_after`,
+`margin`, `marks`, `interlinear`, `marker`, `side-line`, `annotation`) with a
+size ratio, gap, orientation, collision policy and break permission.
+
+=== generated construct
+
+declarative rule for derived content: a counter, a string-set value, a target
+(page reference), a bookmark or an index entry.
+
+=== layer
+
+visibility layer for annotations and conditions; it maps to a PDF optional
+content group (OCG) layer.
+
+=== hierarchy schema
+
+configurable ordered list of text hierarchy levels, each with a name, label,
+numbering, prefix, suffix, table-of-contents flag, page template and style. A
+level list is never hard-coded.
+
+=== publication spec
+
+publication-level configuration for magazine and academic article layouts:
+title, ISSN, languages, configurable content-type taxonomy, page templates and
+table-of-contents options.
+
+=== flavor
+
+per-source-format configuration package (XSL-derived YAML for the layout
+specification, adapter rules and flow rules, with a manifest) that lives
+outside the Arrolio core. A flavor is configuration, not code.
+
+=== front end
+
+compiler from a foreign layout syntax (XSL-FO 1.1, CSS Paged Media, IDML) or
+from native source into LayoutSpec. The engine never reads a foreign syntax.
+
+== Document envelope
+
+=== Document form
+
+A LayoutSpec document is a single dialect-headed block:
+
+[source,text]
+----
+layoutspec "0.1.0" {
+  page_masters: { … }
+  styles: { … }
+}
+----
+
+The document begins with the dialect keyword `layoutspec`, then the schema
+version as a quoted string, then a braced block of fields, following the shared
+syntax of RS 1000: fields are `name: value` pairs with optional commas;
+whitespace is insignificant.
+
+=== Schema identity and version
+
+The dialect keyword is not the schema id. The typed model carries the envelope
+`schema: "arrolio.layoutspec"` and `schema_version: "0.1.0"`. When a LayoutSpec
+document is parsed, `schema` is always `arrolio.layoutspec` and `schema_version`
+is the quoted version string from the document header; the schema id is never
+written in the language, and the version string is its only textual form.
+
+Envelope validation shall accept the schema id `arrolio.layoutspec` and a
+three-part numeric SemVer version whose major version equals the supported
+major version (0); same-major minor and patch versions are accepted, and any
+other schema id, a schema mismatch, a malformed version or a different major
+version is rejected. The typed errors are `UnknownSchema`, `SchemaMismatch`,
+`MalformedSchemaVersion` and `UnsupportedSchemaVersion`; versions are rejected,
+never guessed.
+
+The top-level field names are fixed to exactly these nine:
+
+[source,text]
+----
+page_masters  styles  rules  streams  annotation_lanes
+generated     layers  hierarchy  publication
+----
+
+A document shall contain `page_masters`. All other top-level fields are
+optional and are omitted from the model when absent. Any other top-level field
+shall be rejected with a typed language error naming the field. A document with
+an empty field block (`layoutspec "0.1.0" {}`) is invalid because
+`page_masters` is missing.
+
+=== Shared lexical syntax
+
+The syntax is defined by the PARG grammar of RS 1000 and parsed through its
+sealed artifact; the grammar, not a hand-written parser, is the syntax
+authority. These rules apply to the `layoutspec` dialect:
+
+* Whitespace is insignificant; `#` and `//` start end-of-line comments.
+* Strings are double-quoted and use JSON escapes (`\"`, `\\`, `\n`, `\t`,
+  `\uXXXX`, …). Unpaired surrogates, control characters below U+0020 and
+  unknown escapes are syntax errors.
+* Bare words and quoted strings both project to the same JSON string; both
+  spellings are accepted for every string value.
+* Values are strings, numbers, `true`, `false`, `null`, words, lists, maps,
+  calls (`name(args)`) and forms (`name { … }`). The LayoutSpec dialect uses no
+  forms: a form is rejected as an unknown LayoutSpec form.
+* Numbers are JSON numbers: an optional sign, digits, an optional fraction and
+  an optional exponent. Commas between fields and between list items are
+  optional in the source.
+
+== Top-level fields
+
+The nine top-level fields map to properties of the typed LayoutSpec model;
+field names match the JSON contract exactly.
+
+[cols="2,2,1,1,3",options="header"]
+|===
+| Field | Value type | Required | Shape | Summary
+| `page_masters` | map name → PageMaster | yes | closed | page geometry templates
+| `styles` | map name → Style | no | open | named typographic styles
+| `rules` | array of Rule | no | closed | selector to style rules
+| `streams` | array of StreamSpec | no | closed | flows and their region targets
+| `annotation_lanes` | map name → LaneSpec | no | closed | annotation placement tracks
+| `generated` | Generated | no | open | counters, string-set, targets, bookmarks, index
+| `layers` | array of Layer | no | closed | annotation visibility layers
+| `hierarchy` | HierarchySchema | no | closed | configurable text hierarchy levels
+| `publication` | PublicationSpec | no | open | magazine and article publication configuration
+|===
+
+`page_masters` is specified under "Page masters, regions, columns, character
+grids and bleed"; `streams` under "Streams and flow mapping";
+`annotation_lanes` under "Annotation lanes"; `generated` under "Generated
+constructs"; `hierarchy` and `publication` under "Hierarchy schema and
+publication spec". `styles`, `rules` and `layers` are specified here.
+
+=== Styles
+
+`styles` maps a style name to a Style object. It is an open shape: a style
+value may carry properties beyond the vocabulary below, preserved in the
+model's extra map.
+
+[cols="2,3,3",options="header"]
+|===
+| Property | Type | Semantics
+| `font` | string | font family name
+| `font_fallbacks` | array of strings | fallback families tried per character
+| `size` | Length | font size
+| `leading` | Length | line leading
+| `color` | string | text colour
+| `background_color` | string | background colour
+| `font_weight` | number or string | weight or weight name
+| `font_style` | `normal`, `italic`, `oblique` | font style
+| `align` | `left`, `right`, `center`, `justify`, `start`, `end` | alignment
+| `decoration` | `underline`, `overline`, `side-line`, `emphasis-dot`, `wavy` | text decoration
+| `writing_mode` | `lr_tb`, `rl_tb`, `tb_rl`, `tb_lr` | writing mode
+| `text_orientation` | `mixed`, `upright`, `sideways` | glyph orientation in vertical writing
+| `text_combine_upright` | `all`, `digits`, `digits 1` to `digits 4` | tate-chu-yoko combining
+| `text_autospace` | boolean | Han–Latin automatic spacing
+| `font_kerning` | boolean | horizontal pair kerning
+| `hyphenate` | boolean | dictionary hyphenation
+| `hyphenation_lang` | string | hyphenation pattern language tag
+| `indent` | Length or object | first-line or structured indent
+| `space` | `{before?, after?}` | space before and after
+| `breaks` | `{before?, after?, inside?}` | break values `auto`, `page`, `column`, `region`, `avoid`
+| `keep` | `{with_next?, together?, first?, last?, widows?, orphans?}` | keep and widow/orphan controls
+|===
+
+`space`, `breaks` and `keep` are closed shapes: an unknown field inside them
+is rejected. `indent` is a length or a structured object. All properties are
+optional; an absent property imposes no constraint.
+
+=== Rules
+
+`rules` is an array of Rule records. Each Rule is a closed shape with two
+required fields: `selector`, a Selector string (see "Selectors"), and `style`,
+a Style object using the vocabulary of "Styles".
+
+=== Layers
+
+`layers` is an array of Layer records; a Layer is a closed shape: `id` (string,
+required), a stable layer identifier; `name` (string); `default` (boolean,
+whether visible by default); and `conditions` (array of strings, the condition
+names that enable the layer). A layer is a visibility layer for annotations:
+it maps to a PDF optional content group (OCG) layer.
+
+== Shared value constructors
+
+Every Arrolio model language shares the geometry value constructors of RS 1000.
+A call is a word followed by comma-separated arguments in parentheses.
+
+[cols="3,3,4",options="header"]
+|===
+| Constructor | JSON value | Notes
+| `rect(x, y, width, height)` | `{x, y, width, height}` | rectangle, canonical points
+| `point(x, y)` | `{x, y}` | point
+| `size(width, height)` | `{width, height}` | size
+| `grid(char_pitch, line_pitch, chars_per_line, lines_per_page)` | `{char_pitch, line_pitch, chars_per_line, lines_per_page}` | character grid (字格)
+| `range(start, end)` | `[start, end]` | half-open index range
+| `M(x, y)`, `L(x, y)` | `{op: "M", points: [[x, y]]}` | path move and line
+| `C(x1, y1, x2, y2, x3, y3)` | `{op: "C", points: […]}` | cubic path segment
+| `Q(x1, y1, x2, y2)` | `{op: "Q", points: […]}` | quadratic path segment
+| `Z()` | `{op: "Z"}` | close path; no points field
+|===
+
+Constructor arguments shall be numbers. A wrong arity or a non-numeric
+argument is a typed language error (`rect expects 4 arguments, got 3`; `rect
+expects numeric arguments`), and an unknown constructor is rejected with a
+typed error naming it (`unknown constructor blob`). Path commands consume
+coordinate pairs: an even number of numeric arguments.
+
+Constructors are accepted wherever their JSON shape fits: `size(...)` wherever
+a size object is admitted, `grid(...)` for a character grid, `rect(...)` where
+a rectangle is admitted (for example a colophon box). The canonical projection
+of this dialect spells size and character-grid objects as `size(...)` and
+`grid(...)` calls; other constructor shapes are accepted on input and
+normalize to their JSON object or array form (`[start, end]`, `{op, points}`).
+
+=== Lengths
+
+A length is a bare number, in points (1/72 inch), or an object `{value: 10.0,
+unit: mm}` whose unit is `pt`, `mm`, `cm`, `in`, `pc`, `em`, `rem` or `%`.
+Lengths are used for page margins, extents, gaps and style spacing. A length
+object is a closed shape: only `value` and `unit` are permitted.
+
+== Selectors
+
+A selector is a quoted string naming the content a rule, string-set, target
+or bookmark applies to. Selectors address content roles and node types only; a
+selector never embeds a foreign content syntax. The grammar is:
+
+[source,text]
+----
+selector = item, { ",", item } ;
+item     = name, { ":", pseudo } ;
+name     = letter, { letter | digit | "_" | "-" } ;
+pseudo   = "first" | "left" | "right" | "nth(", digits, ")" ;
+----
+
+* A `name` is a content role or node type (`paragraph`, `heading`, `caption`,
+  `note`). It shall start with an ASCII letter and may continue with ASCII
+  letters, digits, `_` and `-`.
+* The page pseudo-classes are `first`, `left`, `right`, and `nth(n)` where
+  `n` is an unsigned decimal integer written with digits only, for example
+  `heading:nth(2)`. One name may carry several pseudo-classes
+  (`name:first:right`).
+* Comma-separated items are alternatives: the selector matches when any item
+  matches. Whitespace after a comma is permitted on input; canonical printing
+  emits no space: `heading:nth(2),caption`.
+
+[cols="2,4",options="header"]
+|===
+| Selector | Interpretation
+| `paragraph:first` | the `paragraph` role on first pages
+| `heading:nth(2)` | the `heading` role on the second page
+| `caption, note` | either the `caption` or the `note` role
+| `heading:left` | the `heading` role on left (verso) pages
+|===
+
+The reader rejects an empty selector, a name that does not start with a letter,
+an unknown pseudo-class (for example `paragraph:hover`) and a trailing comma,
+with a typed `invalid selector` error naming the offending text. Selectors
+appear as the `selector` field of a Rule and inside `string_set`, `targets`
+and `bookmarks` entries; the same grammar applies everywhere.
+
+== Page masters, regions, columns, character grids and bleed
+
+A page master is a named page geometry template. `page_masters` is a non-empty
+map from name to PageMaster; a page master is a closed shape.
+
+[cols="2,3,1,4",options="header"]
+|===
+| Field | Type | Required | Semantics
+| `size` | PageSize | yes | a named size (`A3`, `A4`, `A5`, `A6`, `letter`, `legal`, `tabloid`) or a custom size object `{width, height}`, canonically `size(width, height)`
+| `margins` | Length or BoxEdges | yes | uniform length, or edges `{top, right, bottom, left, start, end}`
+| `bleed` | Length or BoxEdges | no | bleed allowance beyond the page; same shape as `margins`
+| `regions` | map name → RegionSpec | yes | at least one named region
+| `columns` | Columns | no | column count, gap, width and column rule
+| `character_grid` | CharacterGrid | no | 字格/行格 grid, canonically `grid(...)`
+| `furniture` | ClassicalFurniture | no | classical Chinese page furniture (古籍版式)
+|===
+
+A region is a named rectangle of the page master. RegionSpec is a closed
+shape: `name` (string, required; the region name, by convention the map key),
+`side` (one of `before`, `after`, `start`, `end`, `body`, `footnote`,
+`annotation`, `header`, `footer`), `extent` (Length), `margin` (Length) and
+`alignment` (one of `left`, `right`, `center`, `start`, `end`, `top`,
+`bottom`, `justify`).
+
+`columns` is a closed object: `count` (required integer, at least 1), `gap`
+(Length), `width` (Length) and `rule`, a closed ColumnRule `{width, color,
+style}`; a rule `style` is a string such as `solid`.
+
+`character_grid` is the 字格/行格 grid: a closed object with required
+`char_pitch` (number > 0), `line_pitch` (number > 0), `chars_per_line`
+(integer >= 1) and `lines_per_page` (integer >= 1). A grid is valid when both
+pitches are finite positive numbers and both counts are non-zero; a full line
+is then `char_pitch * chars_per_line` wide and a full page
+`line_pitch * lines_per_page` high. The canonical spelling is
+`grid(char_pitch, line_pitch, chars_per_line, lines_per_page)`.
+
+`bleed` is a length or box edges; it is absent when no bleed allowance is
+required and may be written `bleed: 0`. Page geometry is expressed in canonical
+points (1/72 inch), origin at the top-left of the media box, x to the right
+and y down.
+
+=== Classical page furniture
+
+`furniture` declares classical Chinese book page furniture (古籍版式). It is a
+closed shape in which every piece is optional; an absent piece is off, and an
+absent `furniture` object means no classical furniture is emitted. All geometry
+resolves in PSM canonical space (points, top-left origin, y down) from the body
+region rectangle.
+
+[cols="2,3,4",options="header"]
+|===
+| Piece | Fields | Semantics and defaults
+| `frame` 版框 | `inset`, `stroke_width`, `double`, `gap`, `color` | rule frame around the body; inset 0, stroke 1.0, double (雙邊) false, gap 2.0, colour `#000000`
+| `column_rules` 界行 | `enabled`, `count`, `width`, `inset`, `color` | rules between text columns; enabled true, width 0.5, inset 0, colour `#000000`; `n` columns yield `n - 1` rules, and an absent count resolves from `columns.count`, then for vertical writing from the character grid, then 1
+| `fish_tail` 魚尾 | `position`, `size`, `filled` | leaf-centre fish tails; position `top`, `bottom` or `both` (default `both`), size 12.0, filled true (a white tail, 白魚尾, when false)
+| `leaf_center` 版心 | `width`, `side`, `text`, `size` | leaf-centre strip; width defaults to 8% of the frame width, side `start`, `end` or `center` (default `center`), optional `text`, size 9.0
+| `running_head` 書眉 | `text`, `volume`, `size`, `align` | running head above the frame; `text` required with `{title}`, `{volume}` and `{page}` substitutions, size 9.0, align default `center`
+| `colophon` 牌記 | `corner`, `rect`, `text`, `size` | colophon box in a frame corner; corner `bottom_left`, `bottom_right`, `top_left` or `top_right`, explicit `rect` overrides the corner, size 9.0
+|===
+
+`writing_mode` on the furniture object selects the writing mode the furniture
+defaults resolve for; when absent, the engine uses the layout's inferred
+writing mode, then `lr_tb`. A colophon corner defaults to bottom-left for
+vertical writing and bottom-right for horizontal writing.
+
+== Streams and flow mapping
+
+A stream is a named content flow and the region or ordered region chain that
+receives it. Each entry of `streams` is a closed StreamSpec with two required
+fields: `flow` and `target`.
+
+[cols="2,2,4",options="header"]
+|===
+| Field | Type | Semantics
+| `flow` | Flow | the closed flow vocabulary: `body`, `footnote`, `float`, `annotation`, or `running:<name>`
+| `target` | region name or list of region names | the target region, or an ordered region chain; a list shall not be empty
+|===
+
+A `running:<name>` flow is named after `<name>`, which shall begin with a
+lowercase ASCII letter and continue with lowercase letters, digits, `_` or
+`-`; for example `running:header`. An unknown flow, such as `running:Header`,
+is rejected with an `invalid flow` error. A `target` is a single region name or
+a list of region names; the list is an ordered chain and the stream fills its
+targets in order. Target names refer to regions declared in the page masters.
+
+[cols="2,4",options="header"]
+|===
+| Flow | Meaning
+| `body` | the main content stream
+| `footnote` | a secondary footnote stream, landing in footnote regions
+| `float` | floats and page floats
+| `annotation` | the annotation body stream
+| `running:<name>` | running content, such as a running header or footer
+|===
+
+[source,text]
+----
+streams: [
+  {flow: body, target: ["body"]}
+  {flow: footnote, target: ["footnote"]}
+  {flow: "running:header", target: "body"}
+]
+----
+
+== Annotation lanes
+
+`annotation_lanes` maps a lane name (for example `pron`) to a LaneSpec. It is
+a closed shape. A lane is a placement track around an anchor's base span; the
+entry is data, so adding an annotation kind is a LayoutSpec entry, never an
+engine edit.
+
+[cols="2,3,4",options="header"]
+|===
+| Field | Type | Semantics
+| `lane` | LaneKind (required) | `over`, `under`, `inline_after`, `margin`, `marks`, `interlinear`, `marker`, `side-line`, `annotation`
+| `size_ratio` | number > 0 | size of the lane relative to the base span
+| `gap` | Length | gap between the lane and the base
+| `orientation` | `upright`, `rotated`, `auto` | glyph orientation within the lane
+| `collision` | `stack`, `shift`, `overlap`, `drop` | handling when lane items collide
+| `allow_break` | boolean | whether the lane may break away from its base
+|===
+
+The lane kinds are the shared annotation-lane vocabulary: `over` places
+pronunciation guides (ruby, pinyin) over the base (beside it in vertical
+writing); `under` places them below; `inline_after` places an inline note after
+the base (雙行小注); `margin` places marginalia (眉批); `marks` places per-glyph
+marks (著重號, 句讀); `interlinear` places an aligned variant lane (校勘);
+`marker` places the annotation number at the range start; `side-line` draws a
+line along a name (專名號, 書名號); `annotation` is an annotation body stream.
+The lane kind spellings are exact: `inline_after` and `side-line`. The lane
+name is the map key and need not equal the lane kind.
+
+[source,text]
+----
+annotation_lanes: {
+  pron: {lane: over, size_ratio: 0.5, gap: 1, orientation: upright,
+         collision: stack, allow_break: false}
+}
+----
+
+== Generated constructs
+
+`generated` declares derived content. It is an open shape: the recognised
+fields are `counters`, `string_set`, `targets`, `bookmarks` and `index`, and
+any other property is preserved in the model's extra map.
+
+[cols="2,4,4",options="header"]
+|===
+| Field | Entry shape | Semantics
+| `counters` | `{name, style?, initial?}` (closed) | declared counters; `name` required; `style` a counter style such as `decimal`; `initial` an integer starting value
+| `string_set` | `{name, selector, value?}` (closed) | a named string set from the content matching `selector`
+| `targets` | `{name, selector, …}` (open) | a named target reference resolved from the content matching `selector`; extra properties, such as `format: "decimal"`, are preserved
+| `bookmarks` | `{selector, level?, label?}` (closed) | a bookmark entry for content matching `selector`; `level` is an integer of at least 1
+| `index` | object | index declaration; an arbitrary object
+|===
+
+`counters`, `string_set` and `bookmarks` items are closed shapes; a `targets`
+item is open and keeps its extra properties. Every `selector` is a Selector
+(see "Selectors"). `counters` items require `name`; `string_set` and `targets`
+items require `name` and `selector`; `bookmarks` items require `selector`.
+
+[source,text]
+----
+generated: {
+  counters: [{name: "page", style: "decimal"}]
+  string_set: [{name: "section-title", selector: heading}]
+  targets: [{name: "page-ref", selector: heading, format: "decimal"}]
+  bookmarks: [{selector: heading, level: 1}]
+}
+----
+
+== Hierarchy schema and publication spec
+
+=== Hierarchy schema
+
+`hierarchy` is a HierarchySchema: a closed shape whose single field `levels` is
+a non-empty ordered list of hierarchy levels. A level is a closed shape:
+
+[cols="2,3,4",options="header"]
+|===
+| Field | Type | Semantics
+| `name` | string (required) | level name, for example `part`, `chapter` or `juan`
+| `label` | string | display label, for example `卷`
+| `numbering` | string or object | numbering style such as `roman`, or a structured numbering object
+| `prefix` | string | text before the number
+| `suffix` | string | text after the number
+| `toc` | boolean | whether the level appears in the table of contents
+| `page_template` | string | page-template name for the level
+| `style` | string | style name for the level
+|===
+
+The hierarchy is configurable per document, series or collection and is data:
+a level list shall never be hard-coded. Section heading numbering,
+table-of-contents display and page-template selection read the schema.
+Declaration order of `levels` is the hierarchy order. A schema may model a
+journal (volume, issue, section, article, subsection), a book (part, chapter,
+section), or a classical hierarchy such as 部, 卷, 篇, 章, 節, 段, 句.
+
+=== Publication spec and issue layout
+
+`publication` is a PublicationSpec for magazine and academic article layouts
+(issue layout). It is an open shape:
+
+[cols="2,3,4",options="header"]
+|===
+| Field | Type | Semantics
+| `title` | string | publication title
+| `issn` | string | ISSN
+| `languages` | array of strings | language tags, for example `["en", "fr"]`
+| `content_types` | array of ContentTypeSpec | configurable content-type taxonomy
+| `templates` | object | map template name → page-template definition
+| `toc` | object | table-of-contents options: `depth` (integer >= 1), `leaders`, `title`, `groups`
+|===
+
+A `content_types` entry is a bare kind name (`"article"`) or a detailed object:
+`kind` (required), `label`, `requires_title`, `requires_byline`, `toc`,
+`aliases`, `page_template` (the input alias `template` is accepted), `columns`
+(default body column count, integer >= 1), `spans` (article elements that span
+all columns) and any extra properties. The content-type taxonomy is
+configurable data: kinds such as article, column, interview, report, book
+notice or errata are configuration, not code, and the page template is
+selected by content type.
+
+`templates` values are publication page-template definitions: `layout` (one of
+`article`, `cover`, `masthead`, `toc`, `section-divider`), `columns`,
+`column_rule`, `column_gap`, `drop_cap`, `affiliations`, `running_head`,
+`folios`, `leaders`, `spans`, plus any extra properties. The template names
+`cover`, `masthead`, `toc` and `section-divider` are reserved for issue
+furniture. The publication content structure (volume, issue, article, page
+ranges) belongs to the Content model; `publication` holds the layout-side
+specification.
+
+[source,text]
+----
+publication: {
+  title: "Example Bulletin"
+  languages: ["en", "fr"]
+  content_types: ["article", {kind: "column", page_template: "column"}]
+  templates: {article: {page_master: "body"}}
+}
+----
+
+== Canonical printing rules
+
+The canonical LayoutSpec text is the output of the dialect printer. It is
+canonical and deterministic: the same model always produces the same text, and
+printing is idempotent.
+
+1. The document opens with `layoutspec "<schema_version>" {` and closes with a
+   single `}` and a trailing newline. An empty field block is written `{}` on
+   the header line.
+2. Top-level fields are emitted in this order: `page_masters`, `styles`,
+   `rules`, `streams`, `annotation_lanes`, `generated`, `layers`, `hierarchy`,
+   `publication`. Fields absent from the model are omitted.
+3. Each top-level field is written on its own line, indented two spaces, as
+   `name: value`.
+4. Object keys are sorted lexicographically; the printed text is independent
+   of map insertion order.
+5. A value whose parts are all scalars, maps, lists or calls is written inline:
+   maps as `{key: value, …}`, lists as `[value, …]`, calls as `name(args)`.
+   The LayoutSpec dialect admits no forms, so every field value is written
+   inline. Indentation is two spaces per nesting level.
+6. String values are double-quoted with JSON escapes; bare words are accepted
+   on input and denote the same string. Object keys are bare when they are
+   identifiers (`[A-Za-z_][A-Za-z0-9_.-]*`, other than `true`, `false`,
+   `null`) and quoted otherwise.
+7. Numbers are written in JSON form: integers without a fraction, floating
+   point values with one. `true`, `false` and `null` are lowercase.
+8. An object whose keys are exactly `width` and `height` is written
+   `size(width, height)`; an object whose keys are exactly `char_pitch`,
+   `line_pitch`, `chars_per_line` and `lines_per_page` is written
+   `grid(char_pitch, line_pitch, chars_per_line, lines_per_page)`.
+9. A selector is written in normalized form: items joined by commas with no
+   space, for example `"caption:nth(2),note:right"`.
+10. Comments are lexical trivia and are not retained by the model; a canonical
+    text does not reproduce them.
+
+[source,text]
+----
+layoutspec "0.1.0" {
+  page_masters: {body: {character_grid: grid(11.0, 18.0, 40, 30), margins: 72, regions: {body: {alignment: "justify", extent: 451.28, name: "body", side: "body"}}, size: "A4"}}
+}
+----
+
+== Closed and open shapes
+
+*Closed shapes* are fixed field sets. An unknown field in a closed shape is
+rejected with a typed language error naming the field. The closed shapes are
+the top-level field set; page masters; page size objects; margins and bleed
+edge objects and length objects; regions; columns and column rules; character
+grids; furniture and each of its parts; the `space`, `breaks` and `keep`
+sub-objects of a style; rules; streams; lanes; `counters`, `string_set` and
+`bookmarks` items; layers; hierarchy and hierarchy levels. For example, an
+unknown page-master field yields `unknown page master field bogus`, and an
+unknown region field yields `unknown region field bogus`.
+
+*Open shapes* preserve unknown properties in the model's extra map, and they
+round-trip through canonical printing. They are style values (`styles` entries
+and rule styles); the `generated` object; `targets` items; the `publication`
+object; `templates` values; `toc`; `index`; the structured `indent` and
+`numbering` forms; and arbitrary maps. An unknown property inside a style
+value is kept, but an unknown field inside its `space`, `breaks` or `keep`
+sub-object is rejected.
+
+Unknown forms and constructors are also typed errors: a form is rejected as an
+unknown LayoutSpec form naming it, and a constructor is rejected as an unknown
+constructor naming it. No unknown construct is ever silently dropped.
+
+== Conformance requirements and validation
+
+A conforming implementation shall meet the following requirements.
+
+*Reader.* A reader shall accept every document conforming to this
+specification, produce the typed LayoutSpec model, and set `schema` to
+`arrolio.layoutspec` and `schema_version` to the document's version string. It
+shall reject, with a typed error, a document whose dialect is not `layoutspec`,
+a missing required field, an unknown field in a closed shape, an unknown form
+or constructor, and invalid selector or flow syntax. Syntax errors are typed
+`ModelError::Language` values carrying a line, a column and a message;
+conversion errors are typed language errors whose message names the offending
+construct. A reader shall not silently drop an unrecognised construct.
+
+*Writer.* A writer shall print a LayoutSpec model as the canonical text of
+"Canonical printing rules". Printing shall be deterministic, and the text
+shall be lossless: parsing the printed text shall produce the same model
+(`parse(print(model)) == model`), and reprinting shall produce the same text.
+
+*Validation.* A conforming implementation shall validate the model envelope
+(`schema` equals `arrolio.layoutspec`; a three-part numeric SemVer version of
+major version 0; same-major minor and patch versions accepted, a different
+major rejected) and the model against the JSON Schema `arrolio.layoutspec`
+version 0.1.0 (JSON Schema draft 2020-12), which requires `schema`,
+`schema_version` and `page_masters` and forbids additional top-level
+properties. It shall enforce the closed shapes of "Closed and open shapes" and
+the field constraints stated in this document: required fields, non-empty
+`page_masters` and `levels`, positive character-grid pitches, a strictly
+positive `size_ratio`, and minimum values such as `columns.count` >= 1 and
+`bookmarks.level` >= 1.
+
+*Determinism across runtimes.* The Rust core crate, the C ABI and the Ruby,
+Python and WebAssembly/TypeScript bindings shall produce the same model and
+the same canonical text for the same input.
+
+*Front ends.* A front end (XSL-FO 1.1, CSS Paged Media, IDML) shall compile
+its input into LayoutSpec; a construct it cannot express shall yield a typed
+diagnostic, never a silent drop. The layout engine shall consume LayoutSpec
+only.
+
+== Examples
+
+=== Article layout
+
+The following complete document is an article layout: one page master with two
+columns and a character grid, two styles, two rules, three streams, one
+annotation lane, generated content, a layer, a hierarchy and a publication
+specification. Hand-written text may use optional commas and bare words;
+canonical printing normalizes both.
+
+[source,text]
+----
+layoutspec "0.1.0" {
+  page_masters: {
+    body: {
+      size: A4
+      margins: {top: 72, right: 72, bottom: 72, left: 72}
+      bleed: 0
+      regions: {
+        body: {name: "body", side: body, extent: 451.28, alignment: justify}
+        footnote: {name: "footnote", side: body, extent: 100, alignment: left}
+      }
+      columns: {count: 2, gap: 18, rule: {width: 0.5, color: "#000000", style: "solid"}}
+      character_grid: grid(11.0, 18.0, 40, 30)
+    }
+  }
+  styles: {
+    body: {font: "Times-Roman", size: 11, leading: 14, align: justify}
+    heading: {font: "Times-Bold", size: 14, decoration: underline}
+  }
+  rules: [
+    {selector: "paragraph:first", style: {font: "Times-Roman", size: 11}}
+    {selector: "heading:nth(2), caption", style: {font: "Times-Bold", size: 14}}
+  ]
+  streams: [
+    {flow: body, target: ["body"]}
+    {flow: footnote, target: ["footnote"]}
+    {flow: "running:header", target: "body"}
+  ]
+  annotation_lanes: {
+    pron: {lane: over, size_ratio: 0.5, gap: 1, orientation: upright, collision: stack, allow_break: false}
+  }
+  generated: {
+    counters: [{name: "page", style: "decimal"}]
+    string_set: [{name: "section-title", selector: heading}]
+    targets: [{name: "page-ref", selector: heading, format: "decimal"}]
+    bookmarks: [{selector: heading, level: 1}]
+  }
+  layers: [{id: "layer-main", name: "Main", default: true}]
+  hierarchy: {levels: [{name: "part", toc: true}, {name: "chapter", numbering: "roman", toc: true}]}
+  publication: {
+    title: "Example Bulletin"
+    languages: ["en", "fr"]
+    content_types: ["article", {kind: "column", page_template: "column"}]
+    templates: {article: {page_master: "body"}}
+  }
+}
+----
+
+=== Classical vertical layout
+
+The following complete document is a classical vertical (Han) layout: a
+character grid, eight columns, page furniture (版框, 界行, 魚尾, 版心, 書眉,
+牌記), vertical writing mode styles, annotation lanes, a commentary layer and
+a `卷` hierarchy level.
+
+[source,text]
+----
+layoutspec "0.1.0" {
+  page_masters: {
+    classical: {
+      size: A4
+      margins: {top: 72, right: 60, bottom: 72, left: 60}
+      regions: {
+        body: {name: "body", side: body, extent: 500, alignment: justify}
+        annotation: {name: "annotation", side: annotation, extent: 40, alignment: top}
+      }
+      columns: {count: 8}
+      character_grid: grid(16.0, 36.0, 24, 19)
+      furniture: {
+        writing_mode: tb_rl
+        frame: {inset: 6, stroke_width: 1.5, double: true, gap: 2, color: "#000000"}
+        column_rules: {enabled: true, count: 8, width: 0.5, inset: 5, color: "#000000"}
+        fish_tail: {position: both, size: 14, filled: true}
+        leaf_center: {width: 28, side: end, text: "卷一", size: 9}
+        running_head: {text: "{title} {volume}", volume: "上", size: 9, align: center}
+        colophon: {corner: bottom_left, rect: rect(80, 700, 120, 30), text: "牌記", size: 9}
+      }
+    }
+  }
+  styles: {
+    han-body: {font: "Noto Serif CJK TC", size: 16, leading: 36, writing_mode: tb_rl, align: start}
+    emphasis: {font: "Noto Serif CJK TC", size: 12, decoration: emphasis-dot}
+    side-line: {font: "Noto Serif CJK TC", size: 12, decoration: side-line}
+  }
+  rules: [
+    {selector: "hanzi:first", style: {decoration: emphasis-dot}}
+    {selector: "annotation:left", style: {decoration: side-line}}
+  ]
+  streams: [
+    {flow: body, target: ["body"]}
+    {flow: annotation, target: ["annotation"]}
+    {flow: "running:header", target: "body"}
+  ]
+  annotation_lanes: {
+    over: {lane: over, size_ratio: 0.5, gap: 3, orientation: upright, collision: stack, allow_break: false}
+    side-line: {lane: side-line, size_ratio: 0.3, gap: 6, orientation: rotated, collision: shift, allow_break: true}
+    interlinear: {lane: interlinear, size_ratio: 0.35, gap: 1, orientation: auto, collision: drop, allow_break: true}
+    marker: {lane: marker}
+    annotation: {lane: annotation}
+  }
+  generated: {
+    bookmarks: [{selector: heading, level: 2}]
+  }
+  layers: [{id: "layer-commentary", name: "Commentary", default: true, conditions: ["commentary"]}]
+  hierarchy: {levels: [{name: "juan", label: "卷", toc: true, style: "han-body"}]}
+}
+----
+
+== Interoperability and security considerations
+
+=== Interoperability
+
+A LayoutSpec document is self-identifying by its dialect word; a reader shall
+reject a document of another dialect (`psm`, `pps`) and shall not apply
+LayoutSpec rules to it. The dialect shares its document envelope, value
+constructors and lexical syntax with the PSM language (RS 1002) and the PPS
+language (RS 1003), as defined by RS 1000 (Arrolio — Model Language).
+
+Every LayoutSpec model projects to JSON under the schema id `arrolio.layoutspec`
+version 0.1.0. Canonical JSON (sorted keys, newline-terminated) and the
+canonical language text carry the same model, so either form can be diffed and
+compared byte for byte. Envelope validation is shared across runtimes.
+
+XSL-FO 1.1, CSS Paged Media and IDML compile into LayoutSpec; the CSS
+evaluator and the XSL-FO front end also accept the native DSL as an alternative
+authoring path, and the engine never reads a foreign syntax. A foreign
+construct with no LayoutSpec equivalent shall yield a typed diagnostic, never
+a silent fallback.
+
+A flavor is a directory of configuration outside the core, not part of this
+language. Its files are the layout specification (`layout_spec.yml`:
+`default_page_template`, `page_templates` with `page_size`, `margins`,
+`region_extents`, `character_grid`, `columns` and `furniture`; `styles`;
+`flows`; `header_footer`; `cover_logo`; `font_paths`; `font_manifest`;
+`annotation_lanes`; `layers`; `generated`; `hierarchy`), the adapter rules
+(`adapter_rules.yml`: metadata, element mapping to content types, inline and
+paragraph styles) and the flow rules (`flow_rules.yml`: `page_sequences`,
+`cover_content`, `section`, `content_to_flowable`, `style_resolution`,
+`toc`), together with a manifest (`manifest.yml`). Flavors are configuration,
+not code, and no flavor data belongs in the Arrolio core or in a LayoutSpec
+document.
+
+The vocabulary is open: a new construct is a schema entry, a compiler rule for
+each front end, and one layout handler registered by kind. Nothing is inferred
+from CSS or FO semantics inside the engine: the model defines the meaning.
+
+=== Security considerations
+
+* LayoutSpec is data, not code: the grammar has no includes, imports, external
+  references or executable constructs, so a document cannot direct a reader to
+  read files or fetch resources.
+* Document text is untrusted input. A reader shall reject malformed syntax and
+  closed-shape violations with a typed error rather than panic, and should
+  bound the size and nesting depth of a document to resist resource
+  exhaustion.
+* String values (font names, colour values, labels, template names) may be
+  attacker-controlled; implementations should not interpolate them into shell
+  commands or file paths without validation.
+* Unicode handling follows the shared syntax: UTF-16 surrogate pairs denote
+  supplementary characters; unpaired surrogates, control characters and
+  unknown escapes are errors.
+* Canonical printing makes LayoutSpec text reproducible and diffable, which
+  supports reproducible builds and review of layout changes before rendering.
+* Layers and conditions are declarative; their mapping to PDF optional content
+  groups (OCG) is a rendering concern, and layer identifiers should be stable
+  and unique within a document.
+
+[bibliography]
+== Bibliography
+
+* Arrolio design 00 — The program.
+* Arrolio design 02 — Layout language: LayoutSpec.
+* Arrolio design 07 — CSS Paged Media evaluator (a front end, not the model).
+* Arrolio design 08 — XSL-FO front end (FOP / Antenna House vocabulary).
+* Arrolio design 09 — Han annotation lanes.
+* Arrolio design 10 — Vertical writing.
+* Arrolio design 14 — Magazine and academic article layouts.
+* Arrolio model languages guide (`arrolio-rs` `docs/language.md`).
+* Arrolio JSON Schemas: `layoutspec.schema.json` and `common.schema.json`
+  (draft 2020-12), `arrolio.layoutspec` version 0.1.0.
+* Arrolio model-language grammar: `crates/arrolio/grammars/arrolio-model.parg`
+  (Parsanol edition 2) and its sealed artifact.

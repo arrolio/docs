@@ -1,0 +1,13 @@
+---
+metanorma:
+  source:
+    files:
+      - sources/arrolio-model-language.adoc
+      - sources/arrolio-layoutspec-language.adoc
+      - sources/arrolio-psm-language.adoc
+      - sources/arrolio-pps-language.adoc
+      - sources/arrolio-content-language.adoc
+
+  collection:
+    organization: "Arrolio"
+    name: "Arrolio specifications"

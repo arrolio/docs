@@ -1,0 +1,606 @@
+= Arrolio — Content Model Language (CHAM)
+:edition: 1.0
+:doctype: standard
+:docnumber: RS 1004
+:published-date: 2026-12-20
+:status: published
+:security: unrestricted
+:committee: Arrolio
+:committee-type: technical
+:imagesdir: images
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:fullname: Arrolio Team
+:surname: Team
+:givenname: Arrolio
+:affiliation: Arrolio
+:local-cache-only:
+:data-uri-image:
+:publisher: Ribose Inc.
+
+== Introduction
+
+Arrolio (https://www.arrolio.org) is a state-of-the-art 2027 paged-media
+layout engine and model set: a Rust core crate `arrolio` with C ABI, Ruby,
+Python and WebAssembly/TypeScript bindings. Its four contracts are Content
+(this document, RS 1004), LayoutSpec (RS 1001), the Paged Stream Model, PSM
+(RS 1002), and the Page Presentation Stream, PPS (RS 1003); the shared model
+language (RS 1000) defines textual projections of the latter models.
+
+Content answers what the text is: presentation-free (no fonts, sizes,
+coordinates, colours or pages) and flavor-agnostic (no document-family
+vocabulary). A flavor supplies adapter rules that turn its presentation XML
+into the runtime content tree, and a LayoutSpec describing how content becomes
+pages. Content adapters (Metanorma presentation XML, CHAM JSON, HTML/XHTML,
+IDML stories, native Content JSON) all target the same Content model.
+
+One content model feeds the stack: Content plus LayoutSpec produce the PSM,
+which lowers to the PPS. Content also feeds reflowable HTML/EPUB with CSS,
+without a PSM.
+
+CHAM -- the Content Model Language -- is the JSON serialization of Content: the
+`arrolio.content` envelope and the CHAM JSON interchange format for annotated
+texts. Canonical printing (sorted keys, fixed formatting, trailing newline)
+makes artifacts deterministic and byte-identical across the Rust, C ABI, Ruby,
+Python and WebAssembly runtimes.
+
+NOTE: The shared model-language grammar (RS 1000) recognises only `layoutspec`,
+`psm` and `pps`; no textual `content` dialect is defined, and implementations
+shall not invent one. CHAM is defined here as a JSON language.
+
+== Scope
+
+This document specifies the Content model and its CHAM serialization: the
+document envelope; metadata; block, inline and annotation models; the CHAM JSON
+language and adapter; publication content types and the configurable taxonomy;
+hierarchy schema application; content-side pipeline semantics; canonical
+printing and determinism; conformance; security and interoperability. It does
+not specify LayoutSpec (RS 1001), PSM (RS 1002), PPS (RS 1003), the shared
+model-language grammar (RS 1000), flavor XML vocabularies, or rendering.
+
+[bibliography]
+== Normative references
+
+* Arrolio -- Model Language (RS 1000).
+* Arrolio -- LayoutSpec Language (RS 1001).
+* Arrolio -- PSM Language (RS 1002).
+* Arrolio -- PPS Language (RS 1003).
+
+== Terms and definitions
+
+=== content
+
+the presentation-free semantic document defined here.
+
+=== CHAM
+
+the Content Model Language, the JSON representation of Content.
+
+=== block
+
+a content unit: section, para, list, table, figure, formula, note, example,
+definition, verse_line, stanza, text_block, part or construct.
+
+=== inline
+
+a member of an inline sequence: `text`, `span`, `link`, `xref`, `note_ref` or
+`ruby`.
+
+=== annotation
+
+a first-class anchored range: id, target, kind, params, headword, payload,
+value, layer, order.
+
+=== content type
+
+a named entry in the configurable content-type taxonomy (`ContentType`).
+
+=== publication
+
+a series of volumes, issues, publication sections and articles.
+
+=== issue
+
+one issue: `pubid`, `date`, `number`, `cover`, `masthead`, `toc`, `page_range`,
+sections.
+
+=== article
+
+a unit in a publication section: id, kind, language, title, byline, abstract,
+keywords, DOI, page range, license, body, references.
+
+=== hierarchy schema
+
+a configurable ordered list of hierarchy levels (`HierarchySchema`).
+
+=== flavor
+
+a document-family configuration external to Content: adapter rules plus a
+LayoutSpec (RS 1001).
+
+=== adapter rules
+
+the declarative `adapter_rules.yml` naming the XML elements and attributes
+the generic adapter reads.
+
+== Document envelope
+
+`content.json` is the canonical JSON serialization of `Content`. Every content
+document shall carry `schema` (constant `arrolio.content`) and `schema_version`
+(SemVer; currently `0.1.0`).
+
+|===
+|Field |Type |Req |Description
+|`schema` |string |yes |Constant `arrolio.content`.
+|`schema_version` |string |yes |SemVer; `0.1.0`.
+|`meta` |`Meta` |yes |Document metadata.
+|`body` |`Block[]` |yes |Top-level blocks.
+|`annotations` |`Annotation[]` |no |Anchored annotations.
+|`annotation_layers` |`AnnotationLayer[]` |no |Annotation layers.
+|`hierarchy` |`HierarchySchema` |no |Text hierarchy schema.
+|`publication` |`Publication` |no |Publication structure.
+|`resources` |`Resources` |no |`assets`, `registry`, open extras.
+|`diagnostics` |`Diagnostic[]` |no |Content-stage diagnostics.
+|===
+
+Optional fields are omitted when absent. The published schema closes the top
+level and the kernel block and inline shapes (`additionalProperties: false`),
+so an unknown property there is a validation error; consumers shall accept
+unrecognised optional properties in open shapes.
+
+`Content::validate_envelope` compares `schema` with `arrolio.content` and
+requires a numeric `major.minor.patch` version with the supported major; a
+different schema is a mismatch, a different major is rejected, never guessed.
+`facade::content_json(content)` emits the canonical newline-terminated
+artifact: recursively sorted keys, fixed indentation, one trailing newline.
+
+== Metadata model
+
+`Meta` is entirely optional-fielded:
+
+|===
+|Field |Type |Description
+|`id` |`Id` |Stable id; pattern `^[A-Za-z_][A-Za-z0-9_.:-]*$`, 1-256 characters.
+|`title` |string |Document title.
+|`lang` |string |Language tag.
+|`direction` |`ltr`, `rtl` |Base direction.
+|`genre` |`poetry`, `prose`, `mixed`, `drama` |Genre; selects CHAM verse grouping.
+|`contributors` |`Contributor[]` |Each has required `ref`, optional `role`, flattened extras.
+|`extra` |open |Other properties are preserved.
+|===
+
+In CHAM, `date`, `source` and hierarchy positions ride in `meta.extra`;
+contributor and layer metadata are also recorded in `resources.registry`
+(`contributors`, `layers`). `Resources` has optional `assets` and `registry`
+maps plus open extras. Unknown `direction` or `genre` values are typed
+validation errors.
+
+== Block types
+
+`Block` is a tagged union: a JSON object with a snake_case `type` discriminator
+and the variant fields. `blocks` arrays appear in `section`, `note`, `example`,
+`definition`, `stanza`, `part`, `list_item` and `table_cell`.
+
+|===
+|`type` |Fields |Notes
+|`section` |`id`, `level` (u32), `level_name?`, `index?`, `label?`, `title` (`Inline[]`), `blocks` (`Block[]`) |Heading is `title`.
+|`para` |`id`, `inlines` |Paragraph.
+|`list` |`id`, `ordered?` (bool), `items` (`ListItem[]`) |Item: `id`, `blocks?`, `inlines?`.
+|`table` |`id`, `header_rows?` (u32), `rows` (`TableRow[]`) |Row: `id`, `cells`; cell: `id`, `blocks?`, `inlines?`, `colspan?`, `rowspan?`.
+|`figure` |`id`, `content`, `caption?` |`content` is `ImageRef` (`resource`, `alt?`, `width?`, `height?`) or `{ "drawing": ... }`.
+|`formula` |`id`, `mathml` |Block-level MathML.
+|`note` |`id`, `blocks` |Note group.
+|`example` |`id`, `blocks` |Example group.
+|`definition` |`id`, `term` (`Inline[]`), `blocks` |Term and blocks.
+|`verse_line` |`id`, `inlines` |CHAM verse line.
+|`stanza` |`id`, `blocks` |Group of verse lines.
+|`text_block` |`id`, `inlines` |CHAM merged text block.
+|`part` |`id`, `number` (i64), `group?`, `title?`, `source?`, `blocks?` |Ordered by `number`.
+|`construct` |`id`, `role`, `data?` |Open-registry hook outside the kernel.
+|===
+
+=== Section and heading
+
+A heading is not a block: it is the `title` inline sequence of a `section`,
+whose `level` is its 1-based depth. `level_name`, `index` and `label` are
+filled by hierarchy application. Every section shall have a stable `id`.
+
+=== Blocks in detail
+
+`para` wraps an inline sequence. CHAM text shapes are `verse_line` (one verse
+line with `inlines`), `stanza` (a group of verse lines) and `text_block`
+(merged prose with `inlines`); the runtime bridge maps preformatted text (code)
+to `text_block`, with a language as a span role `language-<lang>`.
+
+A `list` has optional `ordered` and `items`; an item carries `inlines` or
+nested `blocks`. A `table` declares `header_rows`; a cell has `inlines` or
+`blocks` plus optional `colspan` and `rowspan`. A `formula` carries `mathml`;
+there is no inline math variant -- mathematics is block-level.
+
+`part` carries `number` (i64) and optional `group`, `title`, `source`,
+`blocks`; parts are ordered by `number`. `construct` is the open-registry
+hook (`id`, `role`, optional `data`); the bridge uses it for `page_break`,
+`bibliography_item`, `index_entry` and `form_field`.
+
+=== Runtime content nodes and the bridge
+
+The crate also holds the runtime content model (`content_model::Document`;
+`Node`: Section, Paragraph, InlineRun, Heading, Hyperlink, Formula,
+Preformatted, PageBreak, Footnote, IndexEntry, FormField, Table, List, Image,
+Note, Example, TermEntry, FigureGroup, BibliographyItem, Annotation, Text),
+used by the generic XML adapter and flow builder. `content_bridge::to_content`
+maps it deterministically: `Paragraph` to `para` (plain style ids to `text`,
+other style ids to `span` with `role`, `href` to `link`, sub/sup shift to
+`span` role `sub`/`sup`, footnote references to `note_ref`); `preface`,
+`sections`, `bibliography` to `section` blocks; `List` to `list`, `Table` to
+`table`, `Note` to `note`, `Example` to `example`, `TermEntry` to `definition`,
+`FigureGroup`/`Image` to `figure`, `Formula` to `formula`, `Preformatted` to
+`text_block`, `Heading` to `section`; `PageBreak`, `BibliographyItem`,
+`IndexEntry`, `FormField` to `construct`; footnotes to trailing `note` blocks;
+annotations and layers to `annotations` and `annotation_layers`.
+
+== Inline model
+
+|===
+|`type` |Fields |Meaning
+|`text` |`text` |Literal text.
+|`span` |`id?`, `role`, `inlines` |Styled run with a content role.
+|`link` |`target`, `inlines` |Hyperlink.
+|`xref` |`target` (string or object), `text?` |Cross-reference.
+|`note_ref` |`annotation_id` |Annotation reference.
+|`ruby` |`base` (`Inline[]`), `annotation` (`Inline[]`) |Base plus annotation over a lane.
+|===
+
+`span.role` is a content role, not a formatting property: LayoutSpec rules
+(RS 1001) select content roles; the content model names no fonts, colours or
+sizes. `ruby` is sugar for a lane annotation (base plus annotation).
+`note_ref` points at an annotation by id. `inlines_plain_text` concatenates
+`text` text, `span` and `link` inlines, the `ruby` base, the `xref` text (or
+textual target), and the `note_ref` `annotation_id`.
+
+== Annotations model
+
+|===
+|Field |Type |Req |Description
+|`id` |`Id` |yes |Annotation identifier.
+|`target` |`Target` |yes |Anchored range or node reference.
+|`kind` |string |yes |Kind from the open registry.
+|`params` |string map |no |Key-value parameters.
+|`headword` |string or `Inline[]` |no |Two-bracket headword.
+|`payload` |`Inline[]`, string or `ImageRef` |no |Body.
+|`value` |string or `Inline[]` |no |Text value.
+|`layer` |`Id` |no |Annotation layer reference.
+|`order` |integer |no |Display order.
+|`display_order` |integer |no |Kind display order.
+|`contributor` |`Id` |no |Contributor reference.
+|===
+
+`Target` is a tagged union covering the eight CHAM target syntaxes:
+
+|===
+|`type` |Fields |CHAM spelling
+|`char_range` |`node`, `start`, `end`, `marker_id?` |Resolved `{N}` range or block offsets.
+|`node_ref` |`target`: `title` or `full` |`@title`, `@full`.
+|`verse_range` |`line`, `char?`, `end?`, `whole?` |`@verse:N:C-E`, `@position:N:C-E`, `@v:N`.
+|`text_quote` |`quote`, `verse_hint?` |`@[text]`, `@N[text]`.
+|`marker` |`marker_id` |Unresolved `{N}` marker reference.
+|===
+
+Offsets are zero-based character offsets on the marker-stripped merged block
+text (punctuation counted, line breaks removed). Marker ids are file-scoped
+and unique. Ranges may overlap and nest. An unresolved target or malformed
+entry emits `ARO-CONTENT-001`, a duplicate marker id `ARO-CONTENT-002`, a range
+outside its node `ARO-CONTENT-003`, an ambiguous text quote `ARO-CONTENT-005`.
+
+Kinds are an open registry (`AnnotationKindRegistry`, `annotation-kinds.json`);
+unknown kinds pass through with display order `99`. Built-ins: `pron`,
+`pinyin`, `bpmf`, `jyutping`, `fanqie`, `zhiyin`, `tone`, `meaning`, `person`,
+`place`, `event`, `date`, `allusion`, `commentary`, `translation`, `collation`,
+`variant`, `skqs-variant`, `see-also`, `speaker`.
+
+`AnnotationLayer` has required `id` and `title` and optional `contributor`,
+`role` (`annotator`, `translator`, `editor`), `dynasty`, `era`, `era_year`,
+`iso` and `nature` (`annotation`, `commentary`, `translation`, `exegesis`,
+`notes`). Layers are a visibility set, not a separate document.
+`annotation_plain_text` reads `value` first, then `payload`; an image payload
+has no plain text and `ARO-CONTENT-023` warns when neither yields text.
+
+== CHAM JSON language
+
+Two top-level shapes are accepted: a single document (top-level `meta`) and a
+project bundle (top-level `primary`).
+
+|===
+|Property |Description
+|`meta` |`type` (`primary`), `id`, `title`, `lang`, `genre`, `contributors[]`, `date`, `source`, `hierarchy[]` (`level`, `index`, `label?`, `parent?`), `direction`.
+|`textBlocks` (alias `text_blocks`) |`{ text, sectionIndex?, textSectionIndex?, spans? }`; span `{ role, start, end }` over character offsets.
+|`markers` |Table keyed by marker id, or array of `{ id, blockIndex, offset, length, text }`.
+|`textSections` |`{ level, label?, index, startBlock, endBlock }`.
+|`sections` |`{ id?, name, meta { contributor, role, dynasty, era, eraCode, era_year, iso, nature }, entries[] }`.
+|`parts` |`{ meta { type: "part", part, group, title, source }, textBlocks, markers, sections }`.
+|===
+
+A project bundle is `{ primary, secondary[], hierarchy?, lang?, direction? }`;
+each secondary document carries `meta.type = "secondary"`, a `base`, and
+file-level `contributor`, `role`, `dynasty`, `nature` and `label`.
+
+Annotation entries have `target`, `kind`, optional `params`, `headword` and
+`value`. `target` is a tagged object (`marker`, `verse`, `verse-all`, `text`,
+`title`, `full`) or a CHAM target string: `{N}`, `@title`, `@full`,
+`@verse:N:C-E`, `@position:N:C-E`, `@v:N`, `@[text]`, `@N[text]`. Line form is
+`target kind [key=value ...] [headword][explanation]`; `@contributor:`,
+`@role:`, `@dynasty:`, `@era:`, `@era_year:`, `@iso`, `@nature` are section
+directives.
+
+=== CHAM to Content mapping
+
+|===
+|CHAM |Content
+|`meta` |`Meta`; `id` sanitised; `date`, `source`, hierarchy in `meta.extra`.
+|`contributors` |`meta.contributors`.
+|`textBlocks` |`verse_line` in `stanza` groups by `sectionIndex` for `genre: poetry`; `text_block` otherwise; `spans` to `span`.
+|`textSections` |Nested `section` blocks (`level_name`, `index`, `label`).
+|`meta.hierarchy` positions |Wrapping `section` blocks, outermost to innermost.
+|`parts` |`part` blocks ordered by number; independent marker namespaces.
+|`sections[*]` |`annotation_layer` (section `id`, or `layer-N`).
+|`sections[*].entries` |`annotation`: kind verbatim, `display_order`, `order`, headword, value, params, layer, contributor.
+|contributor/layer metadata |`resources.registry` (`contributors`, `layers`).
+|===
+
+Inline markers `{N}` and `{/N}` are stripped from text; offsets are half-open
+character offsets on the marker-stripped text. Unmatched, unclosed or
+malformed items emit `ARO-CONTENT-001`; duplicate ids emit `ARO-CONTENT-002`.
+API: `cham_adapter::from_str`, `from_slice`, `convert`,
+`convert_with_registry`, and facade `content_from_cham`. Malformed input
+returns a typed `ModelError`; unresolved markers are reported through
+`Content.diagnostics`.
+
+[source,json]
+----
+{
+  "meta": {"type":"primary","id":"jingyesi","title":"靜夜思","lang":"zh-Hant","genre":"poetry","contributors":[{"ref":"LiBai","role":"author"}],"hierarchy":[{"level":"篇","index":1,"label":"靜夜思"}]},
+  "textBlocks": [
+    {"sectionIndex":0,"text":"床前明月光，"},
+    {"sectionIndex":0,"text":"疑是地上霜。"}],
+  "markers": {"1":{"id":1,"blockIndex":0,"offset":2,"length":2,"text":"明月"}},
+  "sections": [
+    {"id":"jingyesi-notes","name":"注釋",
+     "meta":{"contributor":"C100","role":"annotator","nature":"commentary"},
+     "entries":[
+       {"target":{"type":"marker","markerId":1},"kind":"pinyin","params":{"lang":"cmn"},"headword":"明月","value":"míng yuè"},
+       {"target":"@title","kind":"commentary","headword":"靜夜思","value":"樂府詩題。"}]}]
+}
+----
+
+The adapter yields a `Content` with meta, a hierarchy schema with the level
+`篇`, one section of two verse lines, and the annotation resolved to
+`char_range { "node": "v-0", "start": 2, "end": 4, "marker_id": 1 }`; the
+section becomes `annotation_layer` `jingyesi-notes`.
+
+== Publication content types
+
+|===
+|Type |Fields
+|`Publication` |`title`, `issn?`, `languages?`, `hierarchy?`, `volumes?`
+|`Volume` |`number` (i64), `issues?`
+|`Issue` |`pubid?`, `date?`, `number?`, `cover?`, `masthead?`, `toc?`, `page_range?`, `sections?`
+|`PublicationSection` |`kind`, `title`, `articles?`
+|`Article` |`id`, `kind?`, `lang?`, `title?`, `subtitle?`, `kicker?`, `byline?`, `abstract?`, `keywords?`, `doi?`, `page_range?`, `license?`, `body?`, `references?`
+|===
+
+`page_range` is a half-open `[start, end)` index range. A byline is an open
+map whose conventional `authors` array holds `{name, affiliation, orcid, ror}`.
+`cover`, `masthead` and `toc` are open maps of issue furniture; `references`
+entries are open objects. Default `kind` is `article`.
+
+=== Configurable taxonomy
+
+`ContentType` has `kind`, `label?`, `requires_title`, `requires_byline`, `toc`
+(default true), `page_template?`, `columns?`, `spans?`, `aliases[]`.
+`ContentTypeRegistry::builtin()` supplies the default taxonomy, `resolve`
+matches case-insensitively through aliases, and `from_publication_spec`
+composes the built-ins with `LayoutSpec.publication.content_types`
+(`ContentTypeSpec`: a bare name or a detailed entry). A new type is a registry
+entry, not code.
+
+|===
+|Kind |Label |Title |Byline |ToC |Aliases
+|`article` |Article |yes |yes |yes |--
+|`editorial` |Editorial |yes |no |yes |--
+|`column` |Column |yes |yes |yes |--
+|`news` |News & Events |yes |no |yes |`news-events`, `events`
+|`interview` |Interview |yes |no |yes |--
+|`report` |Report |yes |no |yes |`meeting-report`, `committee-report`
+|`booknotice` |Book Notice |yes |no |yes |`book-notice`, `announcements`
+|`errata` |Errata |no |no |no |--
+|`foreword` |Foreword |yes |no |yes |--
+|`introduction` |Introduction |yes |no |yes |--
+|===
+
+`validate_publication(publication, spec)` emits content-stage diagnostics with
+paths: `ARO-CONTENT-006` title missing, `ARO-CONTENT-007` ISSN shape
+`NNNN-NNNC`, `ARO-CONTENT-008` undeclared languages, `ARO-CONTENT-009`/`010`
+missing volumes/issues, `ARO-CONTENT-011` missing issue
+`pubid`/`date`/`number`, `ARO-CONTENT-012` missing sections, `ARO-CONTENT-014`
+undeclared content type, `ARO-CONTENT-015` missing type-required field,
+`ARO-CONTENT-016` duplicate article id in a language (EN/FR pairs may share an
+id across languages), `ARO-CONTENT-017` empty or inverted page range,
+`ARO-CONTENT-018` overlap, `ARO-CONTENT-019` gap, `ARO-CONTENT-020` range
+outside the issue range, `ARO-CONTENT-021` undeclared article language,
+`ARO-CONTENT-022` empty article id.
+
+== Hierarchy schema application
+
+A `HierarchySchema` is an ordered list of `HierarchyLevel` values: `name`
+(required) and optional `label`, `numbering`, `prefix`, `suffix`, `toc`,
+`page_template`, `style`. `Numbering` is a string or a structured object with
+`style` and `sep` (`separator`). The effective schema is `content.hierarchy`,
+falling back to `publication.hierarchy` (`effective_hierarchy`).
+
+Application fills each section's position fields: `level_name` is the level's
+`name`; `index` is the 1-based position among siblings at that level; `label`
+is `prefix` + the formatted hierarchical path (e.g. `2.1.3`) + `suffix`.
+Default numbering is hierarchical decimal with separator `.`; supported styles
+are `decimal`, `chinese`/`cjk`, `roman`/`upper-roman`/`lower-roman`,
+`alpha`/`alphabetic`/`lower-alpha`/`upper-alpha`, and `none`. A level without
+`toc` defaults to included (`toc_included`); levels beyond the schema depth
+are included by default.
+
+`apply_to_content` applies the schema to the block tree and every article body
+and records it in `content.hierarchy`. The runtime equivalent
+`apply_to_document` sets each section's `number` to the schema label (`preface`
+and `bibliography` stay unnumbered). No level list is hard-coded: CHAM
+部·卷·篇·章·節·段·句, journal volume·issue·section·article·subsection and book
+part·chapter·section are instances of the same structure; `toc` and
+`page_template` are read by the layout layer (RS 1001).
+
+== Pipeline semantics
+
+[source,text]
+----
+source XML + flavor adapter rules (LayoutSpec)
+  -> GenericAdapter -> runtime Document (content_model)
+  -> content_bridge::to_content -> Content (arrolio.content)
+  -> hierarchy::apply_to_content (when LayoutSpec declares a hierarchy)
+
+Content + LayoutSpec (RS 1001)
+  -> engine (multi-pass resolver) -> PSM (RS 1002, arrolio.psm)
+  -> lower_psm -> PPS (RS 1003, arrolio.pps)
+  -> renderers (PDF, SVG, HTML/EPUB, ...)
+----
+
+`facade::content_from_xml(xml, pipeline)` runs the XML path:
+`GenericAdapter::new(adapter_rules, Some(layout_spec))` parses with the
+`leptris` SAX reader (no hand-rolled XML parser) into the runtime `Document`;
+`content_bridge::to_content` converts it to `Content`; a `hierarchy` declared
+by the flavor LayoutSpec is applied. Adapter rules (`adapter_rules.yml`) are
+declarative: `selectors` override `DEFAULT_SELECTORS`; `element_mapping` maps
+elements to a `content_type` (`section`, `paragraph`, `table`, `figure`,
+`list`, `term`, `note`, `example`, `preformatted`, `pagebreak`); `metadata`,
+`paragraph_styles` and `inline_styles` complete the mapping. Every touched XML
+element is named in the rules; no flavor vocabulary is hard-coded.
+
+Content and LayoutSpec are independent; the only join vocabulary is
+content-role selectors, and the engine never reads a foreign content syntax.
+Content plus LayoutSpec produce the PSM (RS 1002), which lowers to the PPS
+(RS 1003); reflowable HTML/EPUB uses Content plus CSS, not the PSM.
+
+Diagnostics are the loss ledger: `code`, `severity` (`error`, `warning`,
+`info`), `message`, optional `source` (string or `{stage, node, path, page,
+...}`). Content-stage diagnostics use stage `content` and append-only
+`ARO-CONTENT-*` codes. No stage may silently drop input.
+
+== Canonical printing and determinism
+
+Canonical JSON is recursively sorted-key, fixed-indentation JSON with a single
+trailing newline: `canonical_json` produces sorted-key pretty output and
+`facade::content_json` adds the newline. Identical input shall produce
+byte-identical output: no timestamps, no randomised ids, no map iteration
+order dependence.
+
+Identifiers are deterministic: explicit ids are sanitised to the id grammar;
+absent or unsanitisable ids fall back to prefix counters (`sec-1`, `para-1`,
+`list-1`, `table-1`, `row-1`, `cell-1`, `figure-1`, `formula-1`, `note-1`,
+`example-1`, `def-1`, `textblock-1`, `ann-1`, `layer-1`), with deterministic
+`-2`, `-3` collision suffixes and a fixed traversal order. Ordered maps
+serialize in key order; CHAM annotations take `order` from their section
+position and `display_order` from the registry (unknown kinds `99`).
+Re-reading canonical JSON yields the same `Content`.
+
+== Conformance requirements and validation
+
+A conforming content document shall carry the `arrolio.content` envelope,
+shall validate against `content.schema.json` (JSON Schema Draft 2020-12), and
+shall satisfy the block, inline, annotation, publication and hierarchy rules
+above. A conforming CHAM input shall use one of the two top-level shapes; the
+adapter shall report malformed entries and unresolved markers as diagnostics
+rather than dropping them.
+
+A conforming implementation provides the content API on every runtime:
+`content_from_xml`, `content_from_cham`, `content_json` and `validate_json`;
+canonical printing shall be deterministic and cross-runtime identical.
+`facade::validate_json(text)` requires a JSON object with string `schema` and
+`schema_version`, accepts the five published schema ids, requires a numeric
+SemVer with the supported major, and deserializes into the matching typed
+model (`arrolio.content` yields `Content`). Failures are typed: malformed
+JSON, missing envelope field, non-object document, unknown schema,
+unsupported version, deserialization error.
+
+== Worked examples
+
+The following content document shows metadata, hierarchy, a section heading,
+a paragraph with a styled run, xref, link and note reference, a formula, a
+note, a table, an annotation and a layer (reading order; canonical printing
+sorts keys):
+
+[source,json]
+----
+{
+  "schema": "arrolio.content",
+  "schema_version": "0.1.0",
+  "meta": {"id":"doc-example","title":"Content Model Example","lang":"en","direction":"ltr","genre":"prose","contributors":[{"ref":"author-1","role":"author"}]},
+  "hierarchy": {"levels":[{"name":"chapter","label":"Chapter","numbering":"roman","toc":true},{"name":"section","label":"Section","toc":true}]},
+  "body": [
+    {"type":"section","id":"sec-1","level":1,"level_name":"chapter","index":1,"label":"I",
+     "title":[{"type":"text","text":"Introduction"}],
+     "blocks": [
+       {"type":"para","id":"para-1","inlines":[
+         {"type":"text","text":"The "},
+         {"type":"span","role":"emph","inlines":[{"type":"text","text":"content model"}]},
+         {"type":"text","text":" feeds "},
+         {"type":"xref","target":"RS-1001","text":"LayoutSpec"},
+         {"type":"text","text":" and "},
+         {"type":"link","target":"https://www.arrolio.org","inlines":[{"type":"text","text":"arrolio.org"}]},
+         {"type":"note_ref","annotation_id":"ann-1"}]},
+       {"type":"formula","id":"formula-1","mathml":"<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></math>"},
+       {"type":"note","id":"note-1","blocks":[
+         {"type":"para","id":"note-para-1","inlines":[{"type":"text","text":"Note bodies flow in the footnote stream."}]}]},
+       {"type":"table","id":"table-1","header_rows":1,"rows":[
+         {"id":"row-1","cells":[
+           {"id":"cell-1","inlines":[{"type":"text","text":"Model"}]},
+           {"id":"cell-2","inlines":[{"type":"text","text":"Document"}]}]},
+         {"id":"row-2","cells":[
+           {"id":"cell-3","inlines":[{"type":"text","text":"Content"}]},
+           {"id":"cell-4","inlines":[{"type":"text","text":"RS 1004"}]}]}]}
+     ]}
+  ],
+  "annotations": [
+    {"id":"ann-1","target":{"type":"char_range","node":"para-1","start":4,"end":17},"kind":"commentary","payload":"Anchored range over the marker-stripped paragraph text."}
+  ],
+  "annotation_layers": [
+    {"id":"layer-main","title":"Main","role":"annotator","nature":"commentary"}
+  ]
+}
+----
+
+The annotation targets characters 4-17 of the marker-stripped `para-1` text
+(`content model`); `note_ref` points at `ann-1`; `header_rows: 1` marks the
+first table row as header.
+
+== Security and interoperability considerations
+
+Content is untrusted input. Implementations shall parse JSON, XML (through
+`leptris`) and CHAM with fuzzed, bounded parsers and return typed errors
+rather than panicking. XML parsing shall not resolve external entities or
+fetch external resources. Content carries data only -- no scripts, no code
+execution. Link and cross-reference targets shall not be dereferenced during
+validation.
+
+Models are published as JSON Schema Draft 2020-12 at
+`https://arrolio.org/schemas/`. Open registries (annotation kinds, constructs)
+and flattened extra properties let new vocabulary round-trip. Canonical JSON
+makes artifacts stable for diffing, hashing and goldens, and byte-identical
+across runtimes. Text is Unicode, identifiers are ASCII, and language and
+direction fields carry BCP 47 tags and base direction. Flavor vocabulary and
+layout intent shall not be embedded in Content; they belong to adapter rules
+and the LayoutSpec (RS 1001).
+
+[bibliography]
+== Bibliography
+
+* Arrolio design corpus: `01-content-model.md`, `13-audit-hanology-tc.md`,
+  `14-magazine-academic-article-layouts.md`, `00-program.md`.
+* Arrolio model schemas: `content.schema.json`, `common.schema.json`,
+  `annotation-kinds.json`, `diagnostic-codes.json`, `schemas/README.md`.
+* CHAM annotated-text format (hanology `cham-format`, `cham-js`
+  `AnnotationKindRegistry`); JSON Schema Draft 2020-12.

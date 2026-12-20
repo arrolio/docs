@@ -1,0 +1,363 @@
+= Arrolio — Page Presentation Stream (PPS) Language
+:edition: 1.0
+:doctype: standard
+:docnumber: RS 1003
+:published-date: 2026-12-20
+:status: published
+:security: unrestricted
+:committee: Arrolio
+:committee-type: technical
+:imagesdir: images
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:fullname: Arrolio Team
+:surname: Team
+:givenname: Arrolio
+:affiliation: Arrolio
+:local-cache-only:
+:data-uri-image:
+:publisher: Ribose Inc.
+
+== Introduction
+
+Arrolio is a model-centric paged-media system for 2027. Its typed models — Content, LayoutSpec (RS 1001), the Paged Stream Model (PSM, RS 1002) and the Page Presentation Stream (PPS) — are the contract. The PPS is the last model before a renderer: the PSM resolves every layout decision, and one PPS page is a deterministic, ordered sequence of presentation operations that draw exactly one PSM page with its page-scoped resources.
+
+A PPS page is a pure function of the PSM page — no measurement, line breaking or layout decision at render time. The stream is renderer-neutral: a PDF renderer (PDF/A-4, PDF/UA-2, WTPDF 1.0), an SVG preview renderer, and fixed-layout HTML and EPUB writers consume the same `PagePresentation` without inventing semantics.
+
+The PPS language is the `pps` dialect of the Arrolio Model Language (RS 1000): lossless, canonical and grammar-authoritative. Vertical writing and annotated pages are first-class: glyph runs carry direction (`ltr`, `rtl`, `ttb`) and orientation (`upright`, `rotated`), and decorations, marked content, annotations, layers and structure references ride the same op list as the drawing.
+
+== Scope
+
+This document defines the PPS language (dialect `pps`): the human-readable, lossless, canonical textual projection of the Page Presentation Stream — the per-page ordered operations and resources lowered from the PSM (RS 1002). It specifies the envelope, page record, operations, resources, coordinates, lowering, canonical printing, closed and open shapes, rendering targets and conformance. It does not define the shared lexical syntax (RS 1000), the PSM (RS 1002), the JSON schemas or renderer internals.
+
+== Normative references
+
+The following documents are indispensable for the application of this document.
+
+* RS 1000, Arrolio — Model Language
+* RS 1002, Arrolio — PSM Language
+
+== Terms and definitions
+
+For the purposes of this document, the following terms and definitions apply.
+
+=== Page Presentation Stream (PPS)
+
+deterministic, per-page ordered sequence of presentation operations and page resources between the PSM (RS 1002) and a renderer
+
+NOTE: "Page Presentation Model" (PPM) is an informal synonym; the normative name in this specification family is Page Presentation Stream (PPS).
+
+=== page presentation
+
+one PPS document: page reference, ordered op list, resource table
+
+=== op
+
+one `ops` entry: `Draw`, `GlyphText`, `BeginMarkedContent`, `EndMarkedContent`, `BeginAnnotation`, `EndAnnotation`, `BeginLayer` or `EndLayer`
+
+=== shape
+
+a `DrawBody::Shape` primitive bounded by a rectangle: `rect`, `ellipse`, `polygon` or `line`
+
+=== path
+
+a `DrawBody::Path` sequence of `PathCommand` commands `M`, `L`, `C`, `Q`, `Z`
+
+=== glyph run
+
+a `GlyphRun`: font reference, glyph ids and/or text, advances, offsets, direction, orientation, baseline, size, style, decorations
+
+=== resource
+
+a page-scoped named object in `resources`: font, image, colour or layer
+
+=== layer
+
+an OCG layer id, optionally described by `LayerResource` (`name`, `default_visible`)
+
+=== annotation
+
+a `BeginAnnotation`/`EndAnnotation` pair of kind `link`, `field` or `note`
+
+=== marked content
+
+a `BeginMarkedContent`/`EndMarkedContent` pair carrying `tag`, per-page `mcid` and `struct_id`
+
+=== structure reference
+
+the `struct_id` of a `begin_marked_content` op, naming a PSM `StructNode` (RS 1002); the innermost open sequence is the focus for enclosed annotations
+
+=== destination
+
+a link annotation target (URI string or structured object with `href`, `url` or `uri`), or an outline destination from the PSM flow context
+
+=== media box
+
+the page rectangle in top-left points (the PSM `media_box`, RS 1002), supplied to a renderer as page width and height
+
+=== MCID
+
+per-page non-negative integer pairing a marked-content sequence with its structure-tree entry
+
+== Document envelope
+
+A PPS document is the `pps` dialect, the quoted schema version and a body of exactly three fields — `page`, `ops`, `resources`:
+
+[source,text]
+----
+pps "0.1.0" {
+  page: {number: 1}
+  ops: []
+  resources: {}
+}
+----
+
+The header string is `schema_version`; the JSON `schema` is fixed to `arrolio.pps`. The envelope shall validate against the schema id and version range: a three-part version with the same major version (currently 0.1.0) is accepted; a different major is rejected. A missing required field or unknown top-level field shall raise a typed `ModelError::Language` error.
+
+One text document projects one `PagePresentation`. The `pps_json` artifact writes one page as a `PagePresentation` object and several pages as a JSON array in page order, each element carrying `schema` and `schema_version`. Artifacts are newline-terminated canonical JSON.
+
+== Page model
+
+The `page` field is a `PageRef` with `number` (required, integer ≥ 1) and optional `page_master` (the PSM page master name). It does not duplicate geometry: the media box is a PSM page property (RS 1002), supplied to a renderer as page width and height; a size that is not finite and positive shall fail with a validation error.
+
+`ops` is the ordered op list in drawing order (earlier ops draw first); `resources` is the page-scoped resource table. Lowering produces one page presentation per PSM page, in page order.
+
+== Operations catalogue
+
+The op vocabulary is closed: ten forms map to eight JSON `Op` variants (`draw`, `glyph_text`, `begin_marked_content`, `end_marked_content`, `begin_annotation`, `end_annotation`, `begin_layer`, `end_layer`); the bare words `end_marked_content`, `end_annotation`, `end_layer` equal the empty form. No clip, save, restore or transform op exists.
+
+[cols="2,2",options="header"]
+|===
+|PPS form |JSON projection
+|`draw_shape {shape, rect, style?}` |`{op: "draw", body: {kind: "shape", shape, rect, style?}}`
+|`draw_path {path, style?}` |`{op: "draw", body: {kind: "path", path, style?}}`
+|`draw_image {image, rect}` |`{op: "draw", body: {kind: "image", image, rect}}`
+|`glyph_text {…}` |`{op: "glyph_text", run: {…}}`
+|`begin_marked_content {tag, mcid, struct_id}` |`{op: "begin_marked_content", …}`
+|`end_marked_content` |`{op: "end_marked_content"}`
+|`begin_annotation {kind, id?, rect?, struct_parent?, target?}` |`{op: "begin_annotation", …}`
+|`end_annotation` or `end_annotation {id?}` |`{op: "end_annotation", id?}`
+|`begin_layer {layer, name?}` |`{op: "begin_layer", layer, name?}`
+|`end_layer` or `end_layer {layer?}` |`{op: "end_layer", layer?}`
+|===
+
+=== Shape and path drawing
+
+`draw_shape` has `shape` (`rect`, `ellipse`, `polygon`, `line`), `rect` (`rect(x, y, width, height)`) and optional open `style`. `rect` is axis-aligned (negative extents normalised); `ellipse` is inscribed in the rectangle (four cubic Béziers); `polygon` is the rectangle's four corners, closed; `line` runs corner to corner, stroked only. Fill is `style.fill_color`, else `style.color`; stroke is `style.stroke_color`; `style.stroke_width` is a positive point width (default 1.0). Colour strings resolve as `resources.colours` keys, hex, or standard names; absent paint is black fill (a line strokes black).
+
+`draw_path` has `path` (commands) and optional `style`. Constructors: `M(x, y)`, `L(x, y)`, `C(x1, y1, x2, y2, x3, y3)`, `Q(x1, y1, x2, y2)`, `Z()`; each projects to `{op, points?}` with `points` a list of `[x, y]` pairs (M/L one, C three, Q two, Z none). Quadratics become cubics; an empty path draws nothing.
+
+=== Glyph text
+
+`glyph_text` fields are the `GlyphRun` fields (JSON `run`): `font` (`resources.fonts` key); optional `glyphs` (glyph ids) and `text`; `advances` (per-glyph advances); optional `offsets` (per-glyph `point(x, y)`); `direction` (`ltr`, `rtl`, `ttb`); `orientation` (`upright`, `rotated`); `baseline` (first-glyph baseline origin); optional `size` (points; default 12.0); optional open `style`; optional `decorations`. `font`, `advances`, `direction`, `orientation` and `baseline` are required.
+
+At least one of `glyphs` or `text` shall be present; without `text` a PDF renderer skips the run (`ARO-RENDERER-004`). One advance per character positions glyphs individually; otherwise the run is shown once at the baseline. A zero-width space (U+200B) advance draws no glyph. `offsets` add to each glyph's baseline in top-left coordinates: one offset or an all-equal list applies to every glyph, a per-glyph list when positioning is per glyph; an unmappable non-zero list reports `ARO-RENDERER-005`. Right-to-left runs are emitted in visual order.
+
+A decoration is `{kind, side?, style?}`: `kind` is `underline`, `overline`, `side-line`, `emphasis-dot` or `wavy`; `side` is `left`, `right`, `top`, `bottom`, `under`, `over`, `start` or `end`; it draws in the run's text-space frame.
+
+=== Marked content
+
+`begin_marked_content` fields, all required: `tag` (e.g. `P`, `Figure`), `mcid` (non-negative, unique per page), `struct_id` (PSM structure node id). `end_marked_content` has none. Sequences nest; renderers ignore an unmatched end and close open sequences at stream end. In PDF: `/Tag << /MCID n >> BDC` … `EMC`; each occurrence is one structure element; unknown tags fall back to `P`, `Footnote` maps to `FENote` and unlevelled `H` to `H1`.
+
+=== Annotations
+
+`begin_annotation` fields: `kind` (required: `link`, `field`, `note`), optional `id`, `rect`, `struct_parent`, `target` (URI string or structured object with `href`, `url` or `uri`); `end_annotation` carries an optional `id`. `link` becomes a PDF `/Subtype /Link` annotation (missing rect or target: `ARO-RENDERER-006`); `field` has no PDF representation (`ARO-RENDERER-006`); `note` is a placed annotation's text body rendered as glyph text and a layer. An annotation in marked content carries `/StructParent` and attaches to that structure element as `/OBJR`.
+
+=== Layers
+
+`begin_layer` fields: `layer` (required layer id) and optional op-local `name`; `end_layer` echoes an optional `layer`. The display name resolves as the non-empty `resources.layers[layer].name`, then the op-local name, then the id. In PDF a layer becomes `/OC /MCn BDC` … `EMC`; each distinct layer is one `/Type /OCG` in `/OCProperties` (`/Order`; `default_visible: false` puts it in `/OFF`); pages carry the `/Properties` mapping.
+
+=== Op sequences
+
+Marked-content, layer and annotation sequences may nest. Renderers shall draw ops in list order and balance open scopes at stream end. There is no canvas-state, clip or transform op.
+
+== Resources
+
+`resources` holds four optional maps keyed by resource id: `fonts` → `FontResource` (e.g. `F1`), `images` → `ImageResource` (e.g. `I1`), `colours` → colour string, `layers` → `LayerResource`.
+
+`FontResource`: `name` (required face name), `program` (font-program reference), `cid`, `widths`, `to_unicode`, `subset`, `embedded`. A renderer maps the run's font id to the face name: a TrueType program is subset and embedded as Type0/CIDFontType2 Identity-H; otherwise the name maps to a standard-14 Type1 base font (Times, Helvetica, Courier and variants; unknown names fall back to Helvetica), reported as `ARO-RENDERER-002` under a conformance profile.
+
+`ImageResource`: `format` (required: `png`, `jpeg`, `jpeg2000`, `svg`), `ref` (required image reference), optional `width`, `height`. PDF embeds JPEG (`DCTDecode`) and PNG (`FlateDecode`); SVG is rasterised when available; JPEG 2000 is not. Missing or unsupported images report `ARO-RENDERER-003` and the draw is skipped.
+
+`LayerResource`: optional `name` (defaults to the layer id) and `default_visible` (defaults to `true`; `false` puts the OCG in `/OFF`).
+
+Annotation kinds are the inline `kind` of `begin_annotation`, not resources. Destinations are inline annotation targets. Outlines are supplied to the multi-page renderer as heading entries (number, title, level, page number, id) from the PSM flow context, nested by level, carrying a structure destination (`/SD`) in PDF 2.0 profiles. Document metadata is supplied by the caller.
+
+== Coordinates and transforms
+
+PPS geometry is canonical page space: points (1/72 inch), origin top-left of the media box, x right, y down; every coordinate is resolved. The PDF renderer maps `(x, y)` to `(x, H − y)` (origin bottom-left, y up) and normalises rectangles; SVG and HTML use top-left space directly.
+
+A run's `baseline` is the origin of its first glyph baseline. Its PDF text matrix basis is `(1, 0, 0, 1)` for horizontal (`ltr`/`rtl`, `upright`) runs, `(0, -1, 1, 0)` for upright vertical (`ttb`) runs, and `(0, 1, -1, 0)` for rotated runs. Local `+x` advances along the text direction and local `+y` is glyph-up; SVG flips the `b` and `d` components. Per-glyph offsets convert as `(dx, -dy)`. Rotation is only `orientation: rotated`, vertical writing only `direction: ttb`; there is no matrix or transform op.
+
+== Lowering from PSM
+
+The PPS is a pure lowering of the PSM: no measurement, line breaking or layout decision. `lower_psm(document)` returns one `PagePresentation` per PSM page in page order; `lower_psm_with_diagnostics` also returns diagnostics for constructs with no PPS lowering. The PSM `schema_version` is copied to each page; the page reference carries `number` and `page_master`.
+
+Lowering indexes the whole document first. Fonts register as `F1`, `F2`, … in first-encounter order, each with only its `name`. Images register as `I1`, … in first-encounter order, format inferred from the suffix (`.jpg`/`.jpeg` → `jpeg`, `.jp2` → `jpeg2000`, `.svg` → `svg`, else `png`). Non-empty `TextBlock.layer` values register as layer resources. Structure nodes whose id starts with `struct-` and whose single child is a `BoxRef` map box id to structure id. Placed annotations are indexed by their rendered text block ids (`ann-{id}`, `ann-{id}-c1`, `ann-{id}-c2`). `Resources` is shared by every page; lowering emits no `colours`.
+
+Each page emits ops in region then item order, with a per-page MCID counter from 0:
+
+* `TextBlock` — `begin_annotation {kind: note, id, rect}` for an annotated block; `begin_layer` when `block.layer` is set; the block body; `end_layer`; `end_annotation`.
+* Block body — a structured block is wrapped in `begin_marked_content {tag: "P", mcid, struct_id}` … `end_marked_content`; each `TextRun` becomes a `glyph_text` op; other runs (`inline_box`, `path_run`, `image_run`) emit `ARO-PPS-001`.
+* `TextRun` — a uniform non-zero offset list folds into the baseline; other offsets pass through. A single decoration is projected into `style.decoration` when absent. A non-empty `style.extra.href` emits a `link` annotation (`id: "link-{run.id}"`, `target: "<href>"`, `rect` at `baseline.x`, `baseline.y − size`, `characters × size × 0.5` wide and `size + 2.0` high) around the glyph op. The glyph op carries font id, glyphs, text, advances, direction, orientation, baseline, `size = text.size`, style and decorations.
+* `Image` — structured images are wrapped in marked content tag `Figure` around `draw_image {image, rect}`; `Path` becomes `draw_path {path, style}`; `Group` lowers children in order, sharing the MCID counter.
+
+Unlowered constructs — top-level `text_run`, `line`, `inline_box`, `path_run`, `image_run`, `table`, and `inline_box`, `path_run`, `image_run` runs in a text block — are skipped and reported as `ARO-PPS-001` (severity error, stage `pps`, with page and box id). `lower_psm` discards these; implementations shall use the diagnostics-returning form and shall not silently drop constructs. Lowering is deterministic.
+
+== Conformance and rendering targets
+
+PPS is renderer-neutral. Renderers shall draw ops in order, shall not invent semantics, and shall report constructs they cannot express as typed diagnostics.
+
+=== Mapping to PDF
+
+[cols="1,2",options="header"]
+|===
+|PPS |PDF 2.0
+|`draw_shape`, `draw_path` |path operators (`m`, `l`, `c`, `re`, `h`, `f`, `S`, `B`), fill/stroke colour and width
+|`draw_image` |`/Image` XObject (JPEG `DCTDecode`, PNG `FlateDecode`, SVG rasterised)
+|`glyph_text` |`BT /Fn Tf … Tm Tj ET`; embedded Type0/CIDFontType2 Identity-H or standard-14 Type1; per-glyph `Tm`; 90° matrices for vertical and rotated runs
+|`begin_marked_content` / `end_marked_content` |`/Tag << /MCID n >> BDC` … `EMC`; `/StructTreeRoot`, `/StructElem`, `/ParentTree`
+|`begin_layer` / `end_layer` |`/OC /MCn BDC` … `EMC`; `/Type /OCG` in `/OCProperties` (`/Order`, `/ON`, `/OFF`)
+|`begin_annotation` (link) |`/Subtype /Link` with rect and URI action; `/StructParent` and `/OBJR` inside marked content
+|===
+
+Each marked-content occurrence is one structure element (under `/StructTreeRoot`, or a single `Document` root in the PDF 2.0 namespace); `/ParentTree` maps MCIDs to elements; annotations in marked content attach as `/OBJR` children with `/StructParent`.
+
+=== Conformance profiles
+
+`RenderOptions::conformance` selects the PDF claim (default `None`: plain tagged PDF 2.0):
+
+[cols="1,2,3",options="header"]
+|===
+|Profile |Identification |Effect
+|PDF/A-4 (`4`, `4f`, `4e`) |`pdfaid:part` 4, `pdfaid:rev` 2020 (`f`/`e` add `pdfaid:conformance` `F`/`E`) |sRGB output intent, deterministic `/ID`, no Info dictionary, annotation `/F 4`, embedded text fonts; `4f` adds `arrolio.txt` in `/Names /EmbeddedFiles`
+|PDF/UA-2 |`pdfuaid:part` 2, `pdfuaid:rev` 2024 |`/Lang`, display-document-title, `/MarkInfo` marked, PDF 2.0 `Document` root, `/Tabs /S`, `/StructParent`, `/OBJR`, structure destinations
+|WTPDF 1.0 Reuse |`pdfd:conformsTo` `…/wtpdf#reuse1.0` |PDF 2.0 namespace and accessibility scaffolding shared with PDF/UA-2
+|WTPDF 1.0 Accessibility |`pdfd:conformsTo` `…/wtpdf#accessibility1.0` |Reuse plus the PDF/UA-2 identification
+|===
+
+Every profile other than `None` requires embedded text fonts; a standard-14 fallback reports `ARO-RENDERER-002`. The trailer `/ID` is deterministic (16 bytes from the serialized objects), so identical input gives byte-identical PDF and XMP.
+
+=== Other renderers and diagnostics
+
+SVG preview emits one SVG document in top-left points with marked-content groups (`data-tag`, `data-mcid`, `data-struct-id`), layer groups and link anchors. Fixed-layout HTML emits an absolutely positioned `<div class="arrolio-page">` fragment per page, which EPUB wraps in XHTML. None performs layout.
+
+Renderer diagnostics: `ARO-RENDERER-001` missing glyph; `002` font not embedded; `003` image not embedded; `004` glyph-id-only run; `005` offsets not applied; `006` annotation skipped.
+
+== Canonical printing rules
+
+Printing a `PagePresentation` yields the canonical projection — `pps` dialect word, quoted `schema_version`, body, newline — with top-level fields in the order `page`, `ops`, `resources`. Two spaces indent each level. Inline values stay on one line; lists, maps and non-empty forms containing non-inline values break across lines, items comma-separated; an empty form prints as its bare name. Keys are bare words when valid identifiers and not `true`, `false` or `null`, otherwise quoted.
+
+Strings are double-quoted with JSON escapes, literal UTF-8 otherwise; numbers are the shortest round-tripping decimal; non-finite numbers cannot be printed. Enum-like values and geometry use the canonical words and constructors of RS 1000 (`rect(...)`, `point(...)`, `M`, `L`, `C`, `Q`, `Z()`). Absent optional fields are omitted; `text: ""` stays distinct from an absent `text`. Printing is lossless, idempotent and byte-deterministic: `parse(print(page)) == page`; comments, whitespace and optional commas never affect the printed form.
+
+== Closed and open shapes
+
+The document header, op list, each op form's field set, the op vocabulary and the value constructors are closed shapes. A PPS parser shall reject, with a typed `ModelError::Language` error naming the construct: an unknown top-level field; a missing required top-level field; an unknown op form or bare op word; a field outside an op form's field list; an unknown constructor or duplicate map field; a document whose dialect is not `pps`. Syntax failures carry a line, column and message.
+
+Open shapes preserve extra content: a Style object preserves any property in `Style.extra` (the paint keys `fill_color`, `stroke_color`, `stroke_width` and the lowering key `href` live there), and a structured annotation `target` is an arbitrary object. Closed model records — `page`, `resources`, font, image and layer resources — admit only their declared fields. Required op fields: `shape` and `rect`; `path`; `image` and `rect`; `font`, `advances`, `direction`, `orientation`, `baseline`, plus `glyphs` or `text`; `tag`, `mcid` and `struct_id`; `kind`; `layer`.
+
+== Worked examples
+
+Both examples are accepted by the grammar and round-trip through the parser and canonical printer.
+
+=== Text page
+
+[source,text]
+----
+pps "0.1.0" {
+  page: {number: 1, page_master: "body"}
+  ops: [
+    draw_shape {shape: rect, rect: rect(72.0, 72.0, 451.28, 0.5), style: {color: "#000000"}}
+    begin_marked_content {tag: "P", mcid: 0, struct_id: "struct-p"}
+    glyph_text {
+      font: "F1"
+      text: "He"
+      advances: [7.3, 6.1]
+      direction: ltr
+      orientation: upright
+      baseline: point(72.0, 84.0)
+      size: 11.0
+    }
+    end_marked_content
+    begin_annotation {kind: link, id: "ann-link-1", rect: rect(72.0, 72.0, 40.0, 14.0), target: "https://example.org"}
+    end_annotation {id: "ann-link-1"}
+  ]
+  resources: {
+    fonts: {F1: {name: "Times-Roman", subset: true, embedded: true}}
+    images: {I1: {format: png, ref: "assets/fig1.png", width: 100, height: 50}}
+    colours: {black: "#000000"}
+    layers: {commentary: {name: "Commentary", default_visible: false}}
+  }
+}
+----
+
+The page draws a rule, a marked-content sequence `P` (`struct-p`, MCID 0) with one glyph run, and a URI link annotation.
+
+=== Shapes, paths and a layer
+
+[source,text]
+----
+pps "0.1.0" {
+  page: {number: 2, page_master: "plate"}
+  ops: [
+    begin_layer {layer: "commentary", name: "Commentary"}
+    draw_shape {shape: ellipse, rect: rect(40.0, 40.0, 120.0, 60.0), style: {fill_color: "#ffe9a8", stroke_color: "black", stroke_width: 0.75}}
+    draw_shape {shape: line, rect: rect(40.0, 120.0, 240.0, 0.0), style: {stroke_color: "black", stroke_width: 0.5}}
+    draw_path {
+      path: [M(40.0, 160.0), L(120.0, 160.0), C(140.0, 140.0, 180.0, 140.0, 200.0, 160.0), Q(220.0, 180.0, 240.0, 160.0), Z()]
+      style: {fill_color: "#cceeff", stroke_color: "#003366"}
+    }
+    draw_image {image: "I1", rect: rect(300.0, 40.0, 100.0, 50.0)}
+    glyph_text {
+      font: "F1"
+      text: "note"
+      advances: [6.0, 5.5, 4.0, 5.5]
+      direction: ttb
+      orientation: upright
+      baseline: point(420.0, 60.0)
+      size: 9.0
+      decorations: [{kind: underline, side: over, style: {color: "#000000"}}]
+    }
+    end_layer {layer: "commentary"}
+    begin_annotation {kind: field, id: "field-1", rect: rect(300.0, 40.0, 100.0, 50.0), struct_parent: 1, target: {name: "amount"}}
+    end_annotation {id: "field-1"}
+  ]
+  resources: {
+    fonts: {F1: {name: "Noto Serif CJK TC", subset: true, embedded: true}}
+    images: {I1: {format: jpeg, ref: "assets/plate.jpg", width: 800, height: 400}}
+    colours: {ink: "#1a1a1a"}
+    layers: {commentary: {name: "Commentary", default_visible: false}}
+  }
+}
+----
+
+The `commentary` layer wraps the drawing and is invisible by default; the glyph run is vertical with an underline decoration; the field annotation carries a structured target.
+
+== Conformance requirements
+
+An implementation shall declare one or more conformance classes.
+
+* **Parser** — parse through the sealed grammar artifact (RS 1000), check the dialect, reject unknown fields, forms and words, and project to a `PagePresentation` validating against `arrolio.pps`; failures are `ModelError::Language` with line, column and message.
+* **Printer** — emit the canonical projection: byte-deterministic, idempotent, lossless, failing on non-finite numbers.
+* **Lowerer** — implement the lowering contract: one page per PSM page, deterministic ids, per-page MCIDs from 0, no layout decision, a diagnostic per unlowered construct.
+* **Renderer** — consume a `PagePresentation` plus page width and height, draw ops in order, balance sequences, report renderer diagnostics, and, for a conformance profile, emit its identification, build the structure tree from marked content and require embedded text fonts.
+
+Verification shall cover the grammar accept/reject suite and every op form, canonical round-trip, the lowering fixture, and PDF validation of PDF/A-4/4f/4e, PDF/UA-2 and WTPDF 1.0 Reuse and Accessibility with veraPDF 1.30.4; identical input shall yield byte-identical artifacts.
+
+== Security and interoperability considerations
+
+A PPS document is declarative data with no scripting, macro, external-entity or executable construct. A renderer shall resolve resource references (`program`, `ref`) and link targets only through its host: an untrusted document may name arbitrary paths or URIs, so the host shall restrict resolution to its asset set and sanitise URIs before placing them in annotations or anchors. Implementations should bound op counts, path length, nesting depth and numeric magnitude, rejecting excess with a typed diagnostic rather than a panic; malformed input shall fail with a typed error. Non-finite numbers are not accepted by the grammar.
+
+Interoperability relies on the shared model: the same `PagePresentation` yields the same geometry and order in PDF, SVG, HTML and EPUB; the envelope and same-major version policy let consumers negotiate. Glyph ids are font-version-specific, so text should accompany them (`text`) for extraction, `ToUnicode`, search and accessibility. Identical inputs produce byte-identical artifacts.
+
+[bibliography]
+== Bibliography
+
+* Arrolio — <https://www.arrolio.org>
+* ISO 32000-2, PDF 2.0
+* ISO 19005-4, PDF/A-4
+* ISO 14289-2, PDF/UA-2
+* PDF Association, Well-Tagged PDF (WTPDF) 1.0 — Reuse and Accessibility profiles
+* RFC 8259, JSON — <https://www.rfc-editor.org/rfc/rfc8259>
+* The Unicode Standard — <https://www.unicode.org/versions/latest/>
+* Parsanol and the PARG grammar language, edition 2 — <https://github.com/parsanol/parsanol-rs>

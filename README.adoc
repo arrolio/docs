@@ -1,0 +1,91 @@
+= Arrolio Specifications
+
+image:https://github.com/arrolio/docs/workflows/generate/badge.svg["Build Status", link="https://github.com/arrolio/docs/actions?query=workflow%3Agenerate"]
+
+This document is available in its rendered forms here:
+
+* https://arrolio.github.io/docs/[Arrolio Specifications]
+
+== Introduction
+
+This repository contains the official specifications for Arrolio, the
+state-of-the-art 2027 paged-media model and language suite.
+
+Arrolio is a model-centric paged-media stack: a single Rust engine defines
+the models (Content → LayoutSpec → PSM → PPS) and every syntax (the Arrolio
+model languages, JSON, XSL-FO, CSS Paged Media, IDML) is a projection into
+that model. The same engine is exposed to Ruby, Python, WebAssembly,
+TypeScript and C through precompiled native packages and a stable C ABI.
+Every model language is defined by a PARG (Parsanol) grammar compiled to a
+sealed, checksummed artifact, so the syntax is parsed by the same
+deterministic contract in every runtime. Every layout artifact is fully
+positioned, canonical and byte-deterministic, and the renderer emits tagged
+PDF 2.0 targeting PDF/A-4, PDF/UA-2 and WTPDF, including vertical CJK
+writing, classical page furniture and annotation lanes as first-class
+constructs.
+
+These specifications are written in Metanorma to generate standardized
+documentation in multiple formats (HTML, PDF, XML, RXL).
+
+== Specifications
+
+RS 1000:: *Arrolio — Model Language* -- the shared human-readable syntax
+and grammar of the Arrolio models (`layoutspec`, `psm`, `pps` dialects).
+RS 1001:: *Arrolio — LayoutSpec Language* -- the declarative layout
+language: page masters, styles, rules and selectors, streams, annotation
+lanes, generated constructs, layers, hierarchy and publication.
+RS 1002:: *Arrolio — Paged Stream Model (PSM) Language* -- the layout
+model: pages, regions, boxes, lines, runs, streams and fragments, anchors,
+structure, placed annotations and diagnostics.
+RS 1003:: *Arrolio — Page Presentation Stream (PPS) Language* -- the
+per-page presentation operations and resources lowered from the PSM
+(also referred to informally as the Page Presentation Model, PPM).
+RS 1004:: *Arrolio — Content Model Language (CHAM)* -- the
+flavor-agnostic content contract and its CHAM serialization.
+
+== Document Structure
+
+`sources/`:: source files for the Arrolio specifications in Metanorma
+format.
+`sources/arrolio-model-language.adoc`::: Arrolio Model Language (RS 1000)
+`sources/arrolio-layoutspec-language.adoc`::: LayoutSpec Language (RS 1001)
+`sources/arrolio-psm-language.adoc`::: Paged Stream Model Language (RS 1002)
+`sources/arrolio-pps-language.adoc`::: Page Presentation Stream Language (RS 1003)
+`sources/arrolio-content-language.adoc`::: Content Model Language (RS 1004)
+`metanorma.yml`::: Metanorma manifest listing the specifications.
+`_site/`:: generated documentation in multiple formats (HTML, PDF, XML, etc.).
+
+== Building the Documentation
+
+This repository uses Metanorma to build standardized documentation.
+
+=== Installing Build Tools
+
+See https://www.metanorma.org/install/ for detailed installation instructions.
+
+=== Building Locally
+
+If you have Metanorma installed locally, run:
+
+[source,sh]
+----
+bundle install
+metanorma site generate
+----
+
+or build a single specification:
+
+[source,sh]
+----
+metanorma compile sources/arrolio-model-language.adoc
+----
+
+The `generate` GitHub Actions workflow builds the whole collection and
+publishes it to GitHub Pages at https://arrolio.github.io/docs/.
+
+== Contributing
+
+Every change lands through a pull request. Normative text uses
+"shall/should/may" requirements, every clause is grounded in the Arrolio
+implementation (`arrolio/arrolio-rs` and `arrolio/arrolio`), and every
+specification remains at least 2000 words of substantive technical prose.
