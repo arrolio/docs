@@ -941,3 +941,31 @@ from CSS or FO semantics inside the engine: the model defines the meaning.
   (draft 2020-12), `arrolio.layoutspec` version 0.1.0.
 * Arrolio model-language grammar: `crates/arrolio/grammars/arrolio-model.parg`
   (Parsanol edition 2) and its sealed artifact.
+
+== SOTA 2027 layout extensions
+
+The 0.1.39 contract adds the following normative style and page fields to
+LayoutSpec (all frozen/value-equal and deterministic in canonical printing):
+
+* **Typography and script**: `language`, `han_latin_spacing`,
+  `punctuation_compression`, `hanging_punctuation`, `ruby_position`,
+  `ruby_align`, `text_emphasis`, `ruby_style`, `float` and `position`
+  (including `running(name)`). Logical margins and padding
+  (`margin_inline_start/end`, `margin_block_start/end`,
+  `padding_inline_start/end`, `padding_block_start/end`) resolve to physical
+  edges according to `writing_mode`.
+* **Page templates**: `writing_mode`, `columns` (`count`, `gap`, `width`,
+  `rule`), `character_grid`, `furniture` and `bleed`; per-page margin boxes
+  (`page_margin_boxes`) and `header_template`/`footer_template` derived from
+  `@page` margin boxes; `first_page_template`, `odd_page_template`,
+  `even_page_template` and `page_selectors`.
+* **Fonts and covers**: `font_manifest` (`families` and `faces` with family,
+  variant, src, weight, style, display, stretch, feature_settings and
+  unicode_range); `cover_logo` and cover content image entries.
+* **Annotations and layers**: `annotation_lanes` (kind → LaneSpec: lane,
+  size_ratio, gap, orientation, collision, allow_break); `layers` with
+  `id`, `name`, `default` and `conditions`; placed annotations travel in PSM.
+
+Front ends (CSS, XSL-FO, IDML, CHAM JSON) shall emit these fields without
+loss; unsupported constructs emit typed `ARO-CSS-*`, `ARO-FO-*`,
+`ARO-IDML-*` or `ARO-CONTENT-*` diagnostics and never silently drop input.

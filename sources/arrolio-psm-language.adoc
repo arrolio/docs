@@ -649,3 +649,33 @@ kinds, roles, diagnostic codes — are data.
 * Arrolio design note 09 — Han annotation lanes
 * Arrolio design note 10 — Vertical writing
 * Arrolio schemas: `psm.schema.json`, `annotation-kinds.json`, `diagnostic-codes.json`
+
+=== SOTA 2027 structure, conformance and provenance
+
+For PDF/UA-2 and WTPDF 1.0 profiles the structure tree shall support nested
+containers: `Table`/`TR`/`THead`/`TBody`/`TFoot` with `TH`/`TD` (Scope and
+Headers references), `L`/`LI`/`Lbl`, `Caption`, `Figure` with `Alt`, `FENote`
+footnotes, `Formula` with `ActualText`, and `Form` widgets carrying `TU` and
+OBJR association. Heading levels shall not skip; all non-legacy structure
+roles use the PDF 2.0 standard namespace. Catalog metadata includes `/Lang`,
+`/MarkInfo /Marked`, `/ViewerPreferences /DisplayDocTitle`, `/Tabs /S` and
+`/PageLabels` with title prefix. PDF/A-4 claims additionally require
+`pdfaid:part 4`, revision 2020, conformance F/E where applicable, sRGB output
+intent, embedded fonts, deterministic trailer `/ID` and no disallowed Info
+keys; PDF/A-4f carries the associated `arrolio.txt` file.
+
+A conforming renderer may attach an opt-in provenance manifest
+(`arrolio-provenance.json`) as a catalog associated file (`/AF`,
+`/Data` relationship). The manifest records `claim_generator`, `issuer`,
+explicit `timestamp`, `actions` (`c2pa.created`), `assertions`
+(`c2pa.actions`, `c2pa.hash.data`, `arrolio.ingredients` with SHA-256 digests
+of Content, LayoutSpec and PSM, and optional custom assertions), `claims`,
+`asset_hash`, `manifest_id` and a detached `signature`
+(`alg` ES256/RS256/EdDSA, `certificate`, `signature`). The signed bytes are
+canonical JSON of the manifest without the signature field; verification
+shall reject signature mismatch, PDF asset hash mismatch and manifest-id
+mismatch, and missing/malformed manifests raise typed `ProvenanceError`.
+Provenance assertions shall not invalidate PDF/UA-2, WTPDF or PDF/A-4f
+conformance. WCAG 2.2 1.4.3 contrast auditing is reported separately as
+machine-checkable ratios (normal text 4.5:1, large text 18pt or 14pt bold
+3.0:1) and manual/screen-reader checks.
