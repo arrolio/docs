@@ -604,3 +604,28 @@ and the LayoutSpec (RS 1001).
   `annotation-kinds.json`, `diagnostic-codes.json`, `schemas/README.md`.
 * CHAM annotated-text format (hanology `cham-format`, `cham-js`
   `AnnotationKindRegistry`); JSON Schema Draft 2020-12.
+
+=== SOTA 2027 CHAM JSON adapter and corpus
+
+A conforming CHAM JSON adapter (`arrolio.content` envelope) shall:
+
+* accept both top-level shapes (envelope with `meta`/`body`/`annotations`,
+  and cham-js multi-part primary/secondary documents) and the eight target
+  spellings mapped to the target union (`marker`, `char_range`, `node_ref`,
+  `verse_range`, `text_quote`);
+* resolve marker targets to `char_range` anchors on marker-stripped text,
+  report duplicate marker ids as `ARO-CONTENT-002`, unmatched/unclosed
+  markers and unresolved targets as `ARO-CONTENT-001`, out-of-range targets
+  as `ARO-CONTENT-003`, missing contributor/layer resources as
+  `ARO-CONTENT-004`, ambiguous quotes as `ARO-CONTENT-005` and annotation
+  bodies with no renderable value/payload as `ARO-CONTENT-023`;
+* preserve hierarchy levels (`部`, `卷`, `篇`, `章`, `節`, `段`, `句`),
+  scholar annotation layers and multi-part document boundaries;
+* accept `ruby` inline sugar (emitting a lane annotation), `note_ref`,
+  spans, links, xrefs, lists, tables, figures, formulas, notes, examples and
+  definitions.
+
+Normative corpus fixtures (靜夜思, 老子·第一章, 鹽鐵論·本議) are schema-valid
+`arrolio.content` documents exercised horizontally and vertically with
+schema-valid PSM and OCG layer rendering. The text syntax additionally
+accepts `@[text]` and `@N[text]` quote targets.

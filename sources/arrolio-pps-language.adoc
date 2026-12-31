@@ -361,3 +361,28 @@ Interoperability relies on the shared model: the same `PagePresentation` yields 
 * RFC 8259, JSON — <https://www.rfc-editor.org/rfc/rfc8259>
 * The Unicode Standard — <https://www.unicode.org/versions/latest/>
 * Parsanol and the PARG grammar language, edition 2 — <https://github.com/parsanol/parsanol-rs>
+
+=== SOTA 2027 provenance, contrast and conformance report contracts
+
+The PPS-to-PDF renderer exposes optional `provenance:` configuration
+(generator/issuer, explicit timestamp, signing key/certificate or PEM/
+PKCS#12 material, actions, assertions, claims). When disabled, output bytes
+are unchanged; when enabled, the manifest is deterministic for fixed
+timestamp and keys and is embedded as `arrolio-provenance.json` with
+`/AFRelationship /Data`. `Arrolio::Provenance.verify`/`verify!`/
+`extract_manifest` and `arrolio-provenance verify|extract` recompute the PDF
+asset digest over page content streams and verify the signature.
+
+Conformance verification profiles (`pdfa4`, `pdfa4f`, `pdfa4e`, `pdfua2`,
+`wtpdf1r`, `wtpdf1a`) are data-driven rules over extracted PDF features and
+are runnable through `Conformance::VerificationGate` and
+`scripts/verify_conformance.rb`. The contrast audit report separates
+`machine_checks` (`wcag-1.4.3-contrast`, `contrast-pages-scanned`) from
+`manual_checks` (non-text alternatives, reading order, use of colour, link
+purpose, screen-reader verification) and records per-element foreground,
+background, ratio, font size, large-text flag and required ratio.
+
+Cross-runtime determinism is pinned by the shared corpus (normal,
+vertical/RTL, cover image, CHAM annotation, IDML) producing canonical PSM,
+PPS and PDF artifacts with SHA-256 goldens; the 100-page benchmark rig
+asserts byte-determinism, timing and memory budgets.
