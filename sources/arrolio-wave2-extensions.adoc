@@ -1,0 +1,395 @@
+= Arrolio — Wave 2 Stream, Frame and Stack Extensions
+:edition: 1.0
+:doctype: standard
+:docnumber: RS 1005
+:published-date: 2027-01-01
+:status: published
+:security: unrestricted
+:committee: Arrolio
+:committee-type: technical
+:imagesdir: images
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:fullname: Arrolio Team
+:surname: Team
+:givenname: Arrolio
+:affiliation: Arrolio
+:local-cache-only:
+:data-uri-image:
+:publisher: Ribose Inc.
+
+== Introduction
+
+The first wave of Arrolio specifications (RS 1000–RS 1004) defined the
+Content (CHAM), LayoutSpec, Paged Stream Model (PSM) and Page Presentation
+Stream (PPS) contracts. The 2027 wave adds four connected contracts: a
+streaming FlowEvent → PageEvent → PdfSink protocol, a typed frame/story
+authoring model with IDML interoperability, a vertical/CJK and vendor
+extension (FOP `fox:`/`pdf:` and Antenna House `axf:`) projection onto that
+model, and a Java-free XSL-FO → PDF pipeline that separates Arrolio's layout
+ownership from eikogram-pdf's PDF byte and prepress ownership.
+
+This document specifies those extensions normatively. It depends on
+RS 1000–RS 1004 and on ISO 32000-2 (PDF 2.0), ISO 19005-4 (PDF/A-4), ISO
+14289-2 (PDF/UA-2), WTPDF 1.0, XSL-FO 1.1, IDML and the OpenType
+specification. The Rust engine in `arrolio/arrolio-rs` is the reference
+implementation; the Ruby, Python, TypeScript, WebAssembly and C runtimes
+expose the same contracts through the same C ABI and JSON envelopes.
+
+== Scope
+
+This document specifies:
+
+* stack ownership, dependency direction and the Java-free migration boundary;
+* the `arrolio.layout_stream` v1 protocol: envelopes, FlowEvent and
+  PageEvent payloads, limits, chunk invariance, sinks and determinism;
+* the typed frame/story document model, its validation diagnostics, frame
+  composition semantics and IDML package mapping rules;
+* line-level composition, CJK and vertical typography semantics exposed in
+  the frame model;
+* XSL-FO 1.1, FOP extensions and AXF extension mapping rules;
+* the FO-XML → PDF API, prepress profile boundary with eikogram-pdf, and the
+  normalized golden contract used by MXG and cross-runtime parity gates.
+
+The document excludes CSS Paged Media evaluation (RS 1001 plus design 07),
+the CHAM content syntax (RS 1004), and low-level PDF COS object encoding,
+which belongs to eikogram-pdf.
+
+== Normative references
+
+* Arrolio — Model Language, RS 1000
+* Arrolio — LayoutSpec Language, RS 1001
+* Arrolio — Paged Stream Model (PSM) Language, RS 1002
+* Arrolio — Page Presentation Stream (PPS) Language, RS 1003
+* Arrolio — Content Model Language (CHAM), RS 1004
+* ISO 32000-2 — Document management — Portable document format — Part 2: PDF 2.0
+* ISO 19005-4 — PDF/A-4
+* ISO 14289-2 — PDF/UA-2
+* WTPDF 1.0 — Well-Tagged PDF
+* XSL-FO 1.1 — Extensible Stylesheet Language Formatting Objects
+* Adobe IDML — InDesign Markup Language package specification
+* OpenType Specification — GSUB/GPOS, vertical metrics and `vert`/`vrt2`
+
+== Terms and definitions
+
+For the purposes of this document, the terms and definitions given in
+RS 1000–RS 1004 and the following apply.
+
+=== FlowEvent
+
+a typed, sequenced input event describing document metadata, style
+definitions, paragraph boundaries, text runs, inline breaks, notes,
+anchors, links and page breaks in a streaming layout session.
+
+=== PageEvent
+
+a typed, sequenced output event describing page starts, placed boxes,
+resolved footnotes, deferred resolutions, page ends with an artifact digest,
+artifact handoff and stream finalization.
+
+=== sink
+
+a consumer of immutable `PageArtifact` records that finalizes a PDF through
+eikogram-pdf; a sink never changes layout decisions.
+
+=== frame document
+
+a typed authoring document of metadata, preferences, layers, styles,
+parent spreads, spreads, pages, page items, stories, notes, tables, anchored
+items, sections, variables, cross-references and structure roles.
+
+=== prepress profile
+
+an output profile whose PDF bytes, output intent, boxes, marks or
+attachments are produced by eikogram-pdf: PDF/X-4, PDF/X-1a:2003 and
+PDF/A-2b in the current implementation.
+
+== Stack ownership and dependency direction
+
+Arrolio owns the models and layout decisions. One concern shall have one
+owner across the stack, and dependencies shall point downward only.
+
+[cols="2,3,3",options="header"]
+|===
+| Concern | Owner | Dependencies
+| Layout, PSM/PPS, Content/CHAM, conformance/a11y/provenance policy, FDML and XSL-FO/CSS front ends
+| arrolio / arrolio-rs
+| leptris, moxml, omnizip, eikogram-pdf
+| PDF model, byte writer, prepress, output intents, XMP, structure tree, attachments
+| eikogram-pdf
+| fontisan, PDF COS model
+| XML parsing, XPath, XSLT 1.0–3.0 and extension functions
+| leptris / moxml
+| none
+| ZIP and compression
+| omnizip
+| none
+| Font discovery, catalog, policy and fallback
+| fontist / fontist-rs
+| fontisan
+| Face facts, shaping, outline/advance/embedding
+| fontisan / fontisan-rs
+| none (never harfrust in production)
+|===
+
+A flavor shall be pure data: a flavor package emits a configuration and
+XSLT/FO inputs; it shall not contain executable layout code embedded in the
+core gem or crate. The production PDF path shall not start a JVM. The Java
+XSL-FO and Saxon sources remain preserved upstream for reference and parity
+oracles, but they are not a production runtime dependency of Arrolio.
+
+The workspace MSRV is Rust 1.95 for `arrolio-rs`; bindings and member crates
+shall declare compatible edition and MSRV metadata and shall not raise a
+library's requirements without an owner decision.
+
+== Streaming layout protocol v1
+
+The streaming protocol is published as `arrolio.layout_stream` version 1.
+Input is JSON Lines of FlowEvents; output is JSON Lines of PageEvents. Each
+line is one envelope serialized as compact JSON with sorted keys and a
+terminating newline:
+
+[source,json]
+----
+{"payload":{"metadata":{"title":"Sample"}},"kind":"flow.document_start","protocol":1,"seq":0}
+----
+
+The envelope fields are `protocol` (integer, shall be `1`), `seq` (zero-based
+strictly increasing integer) and `kind` (namespaced string). The payload is
+a kind-specific object. The canonical encoder sorts keys at every object
+level; `EventEnvelope::to_canonical_line` produces exactly one line per
+event.
+
+=== FlowEvent kinds
+
+`flow.document_start` carries document metadata. `flow.style_def` overrides
+named layout style attributes. `flow.paragraph_start` and
+`flow.paragraph_end` delimit a paragraph and may carry its style and anchor.
+`flow.text_run` carries literal text and optional style. `flow.inline_break`
+carries a break kind such as `line`. A `flow.heading` declares an outline
+entry. `flow.note_ref` references a footnote body, `flow.marker` defines a
+running marker, `flow.anchor` defines a link destination, `flow.link` marks
+a link target, `flow.page_break` forces a page break, and
+`flow.document_end` closes the stream.
+
+=== PageEvent kinds
+
+`page.start` reports page number, page master and media dimensions.
+`page.box` carries a placed PSM box in a named region. `page.footnote`
+carries a resolved footnote id, anchor and rectangle. `page.deferred` lists
+unresolved deferred items at page emission time, and
+`page.deferred_resolved` reports anchors, links, outline entries and page
+totals resolved after the final page. `page.end` carries the page artifact
+digest and dimensions. `artifact.page` hands an immutable `PageArtifact`
+(1-based page number, dimensions, lowered PPS presentation and SHA-256
+canonical digest) to the sink. `stream.end` carries the page count, a
+diagnostic count and the SHA-256 digest of the finalized PDF.
+
+=== Chunk invariance and limits
+
+`StreamLayout::push_bytes` accepts input split at arbitrary byte boundaries,
+including inside a multi-byte UTF-8 code point. The decoder shall emit only
+complete newline-terminated events and the concatenated output for chunked
+and unchunked input shall be byte-identical. A decoder shall enforce a
+maximum line byte limit; a session shall enforce maximum event, flowable
+and deferred limits. Exceeding a limit shall produce a typed
+`ModelError::StreamLimit`, never a panic, unbounded allocation or silent
+truncation.
+
+=== Sinks and determinism
+
+The default sink `EikogramPdfSink` finalizes artifacts through
+`render_document_with_options_and_report`. A sink shall not mutate layout
+decisions; it may only render the supplied PPS artifacts and return typed
+diagnostics. Identical input bytes and options shall produce byte-identical
+PageEvent lines, artifact digests and PDF bytes. A streaming session is a
+state machine: `Ready` → `Started` → `Finished` or `Failed`; calling `feed`
+after `finish`, or `pdf` before `finish`, shall return a typed error.
+
+== Frame and story document model
+
+The frame document model is the authoring IR for InDesign-style documents and
+native frame composition. Its schema identifier is `arrolio.frame_document`
+at schema version `0.1.0`. A frame document contains:
+
+* metadata (title, author, description, language) and preferences (page
+  width/height, facing pages, pages per spread);
+* layers, conditions, swatches and gradients (stops with position, color id
+  and opacity);
+* paragraph, character, object, table and cell styles with `based_on`
+  inheritance chains;
+* parent spreads, page overrides, spreads, pages (bounds, margins, columns,
+  gutter, master page) and page items (`text_frame`, `shape`,
+  `graphic_line`, `image`, `group`) with bounds, affine transform, column
+  and inset geometry, threading links (`previous_frame`/`next_frame`), text
+  wrap, frame grid, fill/stroke and layer/conditions;
+* stories containing paragraphs with runs (text, break, tab, note ref,
+  anchored item ref, hyperlink, table), notes, tables (columns, row types,
+  cells with spans) and anchored items;
+* sections, variables, cross-references and structure roles.
+
+Validation shall emit typed diagnostics rather than silently dropping or
+coercing invalid data: `LOOM-FRAME-001` duplicate ids, `LOOM-FRAME-002`
+unknown `based_on`, `LOOM-FRAME-003` inheritance cycles, `LOOM-FRAME-004`
+frame references to unknown stories and `LOOM-FRAME-005` section references
+to unknown pages in the Loom binding (the Rust model reports analogous typed
+`ModelError::Validation` failures). A frame document shall serialize and
+deserialize through lutaml-model in Loom and serde in Rust; hand-written
+`to_h`/`from_h` serializers are forbidden.
+
+=== Frame composition semantics
+
+Threaded frame chains resolve previous/next links across spreads and parent
+spreads, honoring inset geometry and reporting overset lines explicitly.
+Anchored wrap shall iterate line widths and heights to a fixed point with
+bounded passes (`MIN_WRAP_PASSES = 4`, `MAX_WRAP_PASSES = 64`, epsilon
+`0.01`) and shall fail with a typed non-convergence error instead of looping.
+Per-column footnotes shall place within a column or span to a fresh frame
+when the remaining height is insufficient, reporting overset note indices.
+Tables shall validate spans and split across pages/columns with repeated
+headers and footers where specified. Vertical justification shall distribute
+free space using top, center, bottom or justified offsets and gaps.
+
+=== Line and CJK composition
+
+Line composition provides elastic tiered justification (word, letter and
+glyph tiers), balanced ragged breaking, tab stops with leaders and
+alignment, paragraph rules and shading, and optical hanging punctuation.
+CJK composition provides ruby (group and per-character), kenten emphasis
+marks, warichu two-line-in-one-line layout with balanced dynamic-programming
+splits, mojikumi spacing and kinsoku handling, shatai (oblique) linear and
+extent forms, and character grid/gyoudori band placement. These algorithms
+are layout decisions and shall remain in Arrolio, not in PDF or prepress
+code.
+
+== IDML package mapping
+
+IDML is a ZIP package read and written through omnizip; XML parts are parsed
+through leptris/moxml. The package shall satisfy these rules: `mimetype` shall
+be the first entry, stored without compression, with value
+`application/vnd.adobe.indesign-idml-package`; `META-INF/container.xml` shall
+point to `designmap.xml`; `designmap.xml` shall declare `idPkg:` part
+references; resource parts live under `Resources/` and content parts under
+`Spreads/` and `Stories/`. Export shall be deterministic: fixed timestamps,
+sorted entry order and stable synthetic ids derived from content positions.
+
+The import mapping maps layers, styles, font catalogs, spreads/pages
+(margins, columns, page size), text frames and threading, story paragraphs
+and inline runs (including `<Br/>`, `Properties` dual attributes and ACE
+processing instructions) to the Arrolio model and typed diagnostics.
+Unsupported or missing parts shall produce typed diagnostics
+(`ARO-IDML-001`–`ARO-IDML-005`), not fatal crashes; non-ZIP input or a
+missing/wrong mimetype shall fail with a typed validation error. Hostile
+packages shall be bounded by entry count, entry size, total uncompressed size
+and XML depth limits. The frame-model IDML mapping shall round-trip
+supported structures and shall render through the frame layout pipeline to
+PDF; cross-runtime IDML/PDF/PSM goldens shall be generated deterministically.
+
+== Vertical, CJK and FOP extensions
+
+The FOP fork's vertical additions are ported to Arrolio rather than executed
+through Java. `fo:page-number` format tokens shall support Arabic digits,
+zero-padded digits, Roman and alphabetic numerals, and Japanese kanji
+numerals using the FOP-compatible algorithm (for example `101` → `百一`,
+`110` → `百十`, `1234567890123` → `一兆二千三百四十五億六千七百八十九万百二十三`).
+`initial-page-number` and `fo:page-number-citation` shall participate in the
+multi-pass resolver so cross-references converge. Writing-mode on page
+masters and page sequences shall propagate to page furniture and flowables;
+vertical furniture shall emit PSM runs with top-to-bottom direction, upright
+orientation for CJK and rotated orientation for Latin text, as verified by
+the `PDFVert.fo` golden.
+
+The AXF compatibility registry contains the Antenna House namespace
+`http://www.antennahouse.com/names/XSL/Extensions`. Extensions are classed as
+mapped, preserved or unsupported. Mapped style properties include
+`axf:text-orientation`, `axf:text-combine-horizontal`, `axf:text-autospace`
+and `axf:kerning-mode`. Preserved extensions are carried as typed style or
+generated extras without semantic loss. Unknown or unsupported extensions
+shall emit `ARO-FO-003` diagnostics; they shall never be silently ignored.
+The catalog is published in `docs/axf-compatibility.md` and the machine
+readable `data/axf-extensions.json` registry.
+
+== FO-XML to PDF API and prepress boundary
+
+The pure-Rust FO-XML → PDF contract accepts XSL-FO 1.1 XML plus a base
+directory for relative resources, font directories or explicit font paths,
+layout metadata and an output profile. It compiles FO, resolves fonts,
+lays out PSM, lowers PPS and returns PDF bytes, typed diagnostics, the PSM,
+the PPS and optionally canonical `arrolio.layout_stream` v1 JSON Lines. The
+C ABI exposes `arrolio_render_fo_pdf` and `arrolio_render_fo_pdf_report`;
+wasm and Ruby expose the same functions. No option key shall be silently
+ignored: unknown keys are rejected.
+
+The ownership boundary is normative. Arrolio owns FO parsing, layout,
+pagination, PSM/PPS, content operations, font embedding planning,
+conformance/accessibility/provenance policy, and the provenance/C2PA
+manifest with its attachment descriptors. eikogram-pdf owns PDF objects,
+byte serialization and prepress: page boxes, marks, inks, overprint and
+transparency, optional content, output intents, XMP, PDF/X-4,
+PDF/X-1a:2003 and PDF/A-2b writers, PDF/A-4, PDF/UA-2 and WTPDF writers,
+links, outlines, structure tree and the attachments API. For profiles such
+as PDF/X-1a:2003 that require flattened DeviceCMYK content, eikogram-pdf
+shall refuse with named blockers when flattening is unavailable, and Arrolio
+shall surface those as typed diagnostics or errors. PDF/X profiles require
+an explicit CMYK ICC profile and output condition; prepress XMP timestamps
+default to a fixed deterministic date unless supplied.
+
+XSLT 2.0/3.0 flavor transformations and extension functions are a separate
+engine workstream in leptris/moxml (arrolio-rs#193). Until that engine is
+wired, the FO-XML API consumes already-generated FO XML; the production path
+shall nevertheless remain JVM-free at every stage that Arrolio implements.
+
+== Goldens, parity and cross-runtime contracts
+
+Cross-runtime goldens shall compare canonical JSON artifacts and normalized
+PDF structure, not raw PDF bytes across runs where dates, document ids or
+XMP metadata legitimately vary. A normalized PDF golden manifest records the
+fixture and input options, FO SHA-256, page count, page sizes, per-page text
+hashes, geometry boxes, font records (name, embedded, subset), outlines,
+links, images, structure tags, profile metadata, diagnostics and the
+deterministic same-input run digest. The consolidated wave-2 parity gate
+script runs layout goldens, determinism gates, PDF conformance, AXF,
+stream protocol, vertical/CJK, visual diff, composition, OIML parity and
+performance budget suites.
+
+The same JSON and streaming contracts are exposed by the Rust crate, the
+Ruby gem, Python package, TypeScript package, WebAssembly build and C ABI.
+Bindings shall pin an explicit engine revision or release, test against the
+shared stream fixtures on LF-normalized byte-exact files, and never maintain
+independent layout logic.
+
+== Conformance
+
+An implementation conforms to this specification if it satisfies all of the
+following:
+
+1. it emits and consumes `arrolio.layout_stream` v1 envelopes with canonical
+   JSON and deterministic sequencing, enforces bounds, and rejects unknown
+   option keys;
+2. it validates frame documents with typed diagnostics and implements the
+   documented frame, line and CJK composition semantics without panics;
+3. it reads and writes IDML packages through omnizip and XML through
+   leptris/moxml with stored first mimetype, deterministic entry order and
+   bounded hostile-input handling;
+4. it compiles the documented XSL-FO 1.1 and AXF/FOP subset, emits typed
+   diagnostics for unsupported constructs, and produces deterministic PSM/PPS
+   and PDF for the published fixtures;
+5. it honors the Arrolio/eikogram-pdf ownership boundary and never writes
+   raw prepress COS objects from Arrolio;
+6. it produces verified conformance and normalized goldens and passes the
+   consolidated parity gate;
+7. it runs the production path without a JVM and preserves upstream Java
+   and XSL sources for parity reference.
+
+An implementation may add extensions only if they are versioned, documented
+and do not alter the meaning of existing fields or event kinds.
+
+== Bibliography
+
+* Arrolio design series 15–17: stack architecture, stream/frame extensions
+  and competitive audit.
+* eikogram-pdf prepress and PDF/X documentation.
+* Apache FOP and metanorma fork vertical/CJK patch notes.
+* Antenna House Formatter XSL extensions reference.
+* DesignCraft composition and IDML crate documentation (reference oracle,
+  MIT OR Apache-2.0 attribution recorded in arrolio-rs).
