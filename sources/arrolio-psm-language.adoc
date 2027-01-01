@@ -650,7 +650,7 @@ kinds, roles, diagnostic codes — are data.
 * Arrolio design note 10 — Vertical writing
 * Arrolio schemas: `psm.schema.json`, `annotation-kinds.json`, `diagnostic-codes.json`
 
-=== SOTA 2027 structure, conformance and provenance
+=== 2027 structure, conformance and provenance
 
 For PDF/UA-2 and WTPDF 1.0 profiles the structure tree shall support nested
 containers: `Table`/`TR`/`THead`/`TBody`/`TFoot` with `TH`/`TD` (Scope and

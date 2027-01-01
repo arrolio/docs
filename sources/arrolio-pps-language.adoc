@@ -362,7 +362,7 @@ Interoperability relies on the shared model: the same `PagePresentation` yields 
 * The Unicode Standard — <https://www.unicode.org/versions/latest/>
 * Parsanol and the PARG grammar language, edition 2 — <https://github.com/parsanol/parsanol-rs>
 
-=== SOTA 2027 provenance, contrast and conformance report contracts
+=== 2027 provenance, contrast and conformance report contracts
 
 The PPS-to-PDF renderer exposes optional `provenance:` configuration
 (generator/issuer, explicit timestamp, signing key/certificate or PEM/

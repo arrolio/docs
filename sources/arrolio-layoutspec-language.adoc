@@ -942,7 +942,7 @@ from CSS or FO semantics inside the engine: the model defines the meaning.
 * Arrolio model-language grammar: `crates/arrolio/grammars/arrolio-model.parg`
   (Parsanol edition 2) and its sealed artifact.
 
-== SOTA 2027 layout extensions
+== 2027 layout extensions
 
 The 0.1.39 contract adds the following normative style and page fields to
 LayoutSpec (all frozen/value-equal and deterministic in canonical printing):

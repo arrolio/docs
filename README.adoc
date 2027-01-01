@@ -43,7 +43,7 @@ per-page presentation operations and resources lowered from the PSM
 RS 1004:: *Arrolio — Content Model Language (CHAM)* -- the
 flavor-agnostic content contract and its CHAM serialization.
 
-The 2027 contracts also cover the LayoutSpec SOTA extensions (vertical/
+The 2027 contracts also cover the LayoutSpec 2027 extensions (vertical/
 logical properties, columns/character grids/furniture, font manifest, cover
 images, annotation lanes/layers), PSM structure roles and PDF/UA-2/WTPDF/
 PDF/A-4 conformance, the opt-in C2PA-style provenance manifest, the WCAG 2.2
