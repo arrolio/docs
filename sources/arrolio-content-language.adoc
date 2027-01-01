@@ -605,7 +605,7 @@ and the LayoutSpec (RS 1001).
 * CHAM annotated-text format (hanology `cham-format`, `cham-js`
   `AnnotationKindRegistry`); JSON Schema Draft 2020-12.
 
-=== SOTA 2027 CHAM JSON adapter and corpus
+=== 2027 CHAM JSON adapter and corpus
 
 A conforming CHAM JSON adapter (`arrolio.content` envelope) shall:
 
