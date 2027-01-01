@@ -42,6 +42,10 @@ per-page presentation operations and resources lowered from the PSM
 (also referred to informally as the Page Presentation Model, PPM).
 RS 1004:: *Arrolio — Content Model Language (CHAM)* -- the
 flavor-agnostic content contract and its CHAM serialization.
+RS 1005:: *Arrolio — Wave 2 Stream, Frame and Stack Extensions* -- the
+`arrolio.layout_stream` v1 protocol, frame/story document model, line/CJK
+composition, IDML mapping, vertical/FOP/AXF extensions, the pure-Rust
+FO-XML → PDF API, stack ownership and parity/golden contracts.
 
 The 2027 contracts also cover the LayoutSpec 2027 extensions (vertical/
 logical properties, columns/character grids/furniture, font manifest, cover
@@ -58,6 +62,7 @@ format.
 `sources/arrolio-psm-language.adoc`::: Paged Stream Model Language (RS 1002)
 `sources/arrolio-pps-language.adoc`::: Page Presentation Stream Language (RS 1003)
 `sources/arrolio-content-language.adoc`::: Content Model Language (RS 1004)
+`sources/arrolio-wave2-extensions.adoc`::: Wave 2 Stream, Frame and Stack Extensions (RS 1005)
 `metanorma.yml`::: Metanorma manifest listing the specifications.
 `_site/`:: generated documentation in multiple formats (HTML, PDF, XML, etc.).
 
